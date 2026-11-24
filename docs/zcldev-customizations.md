@@ -225,6 +225,48 @@
 - 在途请求下的 SIGTERM 关闭行为、`SHUTDOWN_TIMEOUT` 与容器终止宽限期仍需运行环境确认；未自动修改历史账号或部署配置。
 - 本次验证日志、差异文件 blob 核对、隔离数据库说明及执行脚本保存在 `.git/zcldev-upgrade-v0.2.23/`；本文记录可随提交查阅的结果。
 
+### v0.2.24 合并与定制核对（2026-11-24）
+
+- 目标仓库：`https://github.com/Wei-Shaw/sub2api.git`。已从 `upstream` 获取并核对 annotated tag `v0.2.24`，tag 对象为 `7515db6dc56c2a6120dfb7abed70ef089ebc1457`，解引用提交为 `5c2982a81b46e2142d0143d2f83c1ce9c4da1d24`。
+- 升级前 `zcldev` HEAD：`e07d5d7fe11e6ecd5b9892feaba281ab3f005546`，工作区干净；备份分支：`backup/zcldev-before-v0.2.24-20261124`。使用 `git merge --no-ff --no-commit v0.2.24` 合并，验证完成后创建双亲 merge 提交。
+- 没有文本冲突；逐项核对后也没有需要额外修复的语义冲突。升级前相对 `v0.2.23` 的 **111 个本地差异文件**全部纳入核对。添加本次记录前，除主动更新的内嵌版本号外，另外 **110 个文件的定制增删行**相对新上游完整保留；其中 38 个前端文件也单独核对一致。部署配置、Mihomo 文档、`.gitignore` 白名单及清单以外的本地修订均保留。
+- 五项定制继续使用升级前的有效实现，无须由上游等效实现替代。合并同时保留上游重复请求字段校验、OAuth 凭据轮换保护、模型映射与路由修复、调度缓存优化、统计口径和前端交互改进。
+
+| 定制项 | 核对与验证结果 |
+|---|---|
+| C01：Request ID | 保留输入 trim、两个 tab 与用量/错误 API 全链路转发、SQL 精确匹配、独立列、默认可见性、列设置及与 C04 联动。handler/repository 回归通过；与 C04 共 3 个前端文件、24 项通过。 |
+| C02：关闭等待时间 | `main.go` 与基准一致；`TestParseShutdownTimeout` 通过，覆盖空白、合法组合时长、非法值及非正值。有效结果仍用于 `context.WithTimeout` 和 `Server.Shutdown`，非法非空值记录日志，默认 5 秒。 |
+| C03：批量映射 | 三种模式、白名单保留、源通配符及 identity 校验、默认映射保护、逐账号 JSONB 锁/outbox、冲突和无变化统计、其他字段更新、失败结果、替换确认及基准账号同步草稿完整保留。handler/service/repository 回归通过；3 个前端文件、126 项通过，共享 composable 的 26 项另包含于 CI 关键回归；真实 PostgreSQL 两个指定集成子用例通过，0 skip。 |
+| C04：账号报错统计 | 保留权限与 Ops 开关、共享筛选和 SQL、`COUNT(*)`、非空账号限制、客户端可见错误及 `cyber_policy` 特例、分类排序和名称回退。页面日期/筛选联动、旧响应保护、失败清空、加载与空态保留；handler/repository 和前端回归通过。上游平均 Tokens/秒加权计算使用独立统计路径。 |
+| C05：Mihomo 与邮件 | 任意节点配置、三列独立状态、原节点 IP/位置、1 小时有效期、缓存配置/采样版本、独立连接探测、任务预算、手动/定时周期隔离、收件人重试、会话锁、导入导出及账户绑定完整保留。4 个前端文件、36 项通过；4 项真实 PostgreSQL 测试通过，0 skip，覆盖元数据往返、迁移幂等、CRUD、并发唯一性、配置编辑/执行串行和取消释放锁。 |
+
+### v0.2.24 自动合并与兼容性处理
+
+- `BulkEditAccountModal.vue` 及其测试自动合并了上游透传模型过滤修复：只有勾选独立修改开关时才提交过滤配置，单独修改透传启停时保留各账号原过滤设置。本地追加/替换别名、白名单保护及同步草稿逻辑保留；新增的 11 项上游测试与本地测试共同通过。
+- `AccountsView.vue` 的上游用量缓存刷新与手动 Token 刷新提示独立合入，没有改变本地选中/筛选范围和基准账号逻辑；中英文定制文案与新增上游文案同时保留。
+- `account_repo.go` 的上游变化位于独立 OAuth 凭据条件更新路径，保留 OpenAI 轮换保护及 Grok 兼容；本地批量映射补丁与升级前一致。上游调度缓存只移除展开后的分组对象，仍保留模型映射和代理元数据。
+- `admin_service.go`、`wire_gen.go` 正确接入上游新增的用户平台配额仓库依赖；本地代理任务服务、runner、Provider 和停止逻辑保留。`go run github.com/google/wire/cmd/wire diff ./cmd/server` 退出码 0、diff 为空。
+- Ent schema/生成代码、Wire 声明、依赖文件及全部迁移相对基准未变化；保留此前已验证的 Ent 生成结果。`251_proxy_test_tasks.sql` 文件名、内容及已部署 checksum 均不变，仍按完整文件名管理迁移。
+- 上游 tag 内 `backend/cmd/server/VERSION` 为 `0.2.23`；合并后本地分支不处于 tag 的精确 checkout，因此将内嵌版本号修正为 `0.2.24`。源码版本解析和 Windows/Linux 实际二进制 `-version` 均返回 `0.2.24`。
+
+### v0.2.24 验证范围
+
+- 前端定制回归 **10 文件、186 项通过**，根 Makefile 指定 CI 关键回归 **31 文件、599 项通过**，额外上游变更回归 **4 文件、152 项通过**；合计 45 个不同文件、**937 项通过，0 fail、0 skip**。`lint:check`、`typecheck`、生产 `build` 均通过；构建结果已用于后端嵌入资源构建。
+- Windows 全量 unit：**61 个测试包通过**，含子项 **30730 PASS、0 FAIL、46 SKIP**，另 50 个包没有测试文件。使用 Go 1.27.4，命令为 `go test -json -tags=unit -skip '^(TestCgroupMemoryLimit|TestPgDumperHoldsMigrationLockThroughReaderClose|TestPgDumperReleasesMigrationLockWhenProcessFails|TestPgDumperReportsUnlockFailureAndDiscardsConnection)$' ./...`。四个显式排除项已在 Linux 补验。46 个既有条件跳过涉及独立 PostgreSQL/Redis DSN、外部网络或凭据、平台权限、历史数据和本地插件包等，其中 repository 的 20 项已在下述 Linux 完整 unit 中真实执行并通过，其余不在通过声明范围内；逐项原因见 `backend-unit-summary.json`。
+- Linux 完整 repository unit：716 个顶层测试，含子项 **1266 PASS、0 FAIL、0 SKIP**，包括 C05 的 4 项真实 PostgreSQL 测试及 Windows 缺少 `sh` 的 PgDumper 测试。Linux sysutil 的 3 个顶层测试和 9 个子用例全部通过，补验 Windows 符号链接权限受限的 `TestCgroupMemoryLimit`。
+- 原版 repository integration harness 在隔离 PostgreSQL 18.1 / Redis 8.4 中成功执行全部 **306 个 SQL 迁移**。C03 两个映射子用例、上游加权 Tokens/秒统计及三个调度缓存用例通过，共 **6 个目标用例，0 fail、0 skip**（含 suite 汇总共 7 PASS）。本次新建容器及匿名卷已清理，原有容器保留。
+- Go 1.27.4 下 Windows/amd64、Linux/amd64（`CGO_ENABLED=0`）均通过 `go build -tags embed -trimpath`，两平台实际执行 `-version` 显示 **0.2.24**。与 CI 同版本的 `golangci-lint v2.14.0` 检查为 **0 issues**；Wire diff 和 `git diff --check` 通过。
+- 部署安全、Gateway 环境变量、运行资源、Caddy 缓存、simple mode 五个 shell 检查通过，另通过 Apple 部署脚本语法检查。检查在本次隔离副本中统一 LF 换行；未修改部署文件。未运行依赖 macOS 的 Apple container 行为测试。
+- 未运行完整 `-tags=integration ./...`；真实数据库通过声明仅覆盖上述原版 harness 的六个指定用例及完整 repository unit。
+
+### v0.2.24 待实机确认项
+
+- 真实 Mihomo 监听器、控制器组名与业务端口绑定、原节点断链后的 fallback 接管、真实 SMTP 告警/恢复/失败收件人重试、重启与多 Pod 行为，仍需按部署文档在隔离环境验收。
+- 真实管理页面数据与报错明细核对、浏览器刷新后的列设置、连续筛选与接口故障，以及真实多账号追加/替换模型映射操作，仍需实机验收。
+- 在途请求下的 SIGTERM 关闭行为及 `SHUTDOWN_TIMEOUT` 与容器终止宽限期配合，仍需运行环境确认。本次未修改历史账号或部署配置，也未运行生产探测或投递真实通知。
+- 上游新增的兼容性约束应纳入客户端验收：重复 JSON 字段（含同值、大小写差异及嵌套字段）被拒绝，重复 multipart 模型等字段同样拒绝；OpenAI OAuth 透传账号不再路由非 OpenAI 模型。这些上游安全/路由修复完整保留，本地有效模型映射约定不变。
+- 本次代码核对、逐文件 blob/补丁保留记录、数据库说明、执行脚本及验证日志保存在 `.git/zcldev-upgrade-v0.2.24/`；本文保留可随 merge 提交查阅的结论。
+
 ## 以后升级可复用的提示词
 
 > 将上游仓库 https://github.com/Wei-Shaw/sub2api 的 `<目标 tag，例如 v0.2.22>` 通过 merge 合并到本地 `zcldev` 分支。
