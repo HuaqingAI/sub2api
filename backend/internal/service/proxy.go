@@ -83,6 +83,7 @@ type ProxyWithAccountCount struct {
 	SampleID           string
 	SampledPod         string
 	ProbeConfigVersion string
+	LatencyChecked     *time.Time
 }
 
 type ProxyAccountSummary struct {

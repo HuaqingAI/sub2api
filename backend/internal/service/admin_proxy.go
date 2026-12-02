@@ -346,6 +346,8 @@ func (s *adminServiceImpl) CheckProxyQuality(ctx context.Context, id int64) (*Pr
 	result.ExitIP = exitInfo.IP
 	result.Country = exitInfo.Country
 	result.CountryCode = exitInfo.CountryCode
+	result.Region = exitInfo.Region
+	result.City = exitInfo.City
 	result.BaseLatencyMs = latencyMs
 	result.Items = append(result.Items, ProxyQualityCheckItem{
 		Target:    "base_connectivity",
@@ -621,6 +623,8 @@ func (s *adminServiceImpl) attachProxyLatency(ctx context.Context, proxies []Pro
 		proxies[i].PreferredNode, proxies[i].IsBackup, proxies[i].RouteStatus = value.PreferredNode, value.IsBackup, value.RouteStatus
 		proxies[i].RouteCheckedAt, proxies[i].RouteError, proxies[i].RouteFixed = value.RouteCheckedAt, value.RouteError, value.RouteFixed
 		proxies[i].SampleID, proxies[i].SampledPod, proxies[i].ProbeConfigVersion = value.SampleID, value.SampledPod, value.ProbeConfigVersion
+		// Quality-only cache updates must not renew the health probe timestamp.
+		proxies[i].LatencyChecked = value.NodeCheckedAt
 	}
 }
 

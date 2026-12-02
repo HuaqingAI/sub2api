@@ -492,6 +492,7 @@ type ProxyWithAccountCount struct {
 	SampleID           string     `json:"sample_id,omitempty"`
 	SampledPod         string     `json:"sampled_pod,omitempty"`
 	ProbeConfigVersion string     `json:"probe_config_version,omitempty"`
+	LatencyChecked     *time.Time `json:"latency_checked_at,omitempty"`
 }
 
 // AdminProxy 是管理员接口使用的 proxy DTO（包含密码等敏感字段）。
@@ -532,6 +533,7 @@ type AdminProxyWithAccountCount struct {
 	SampleID           string     `json:"sample_id,omitempty"`
 	SampledPod         string     `json:"sampled_pod,omitempty"`
 	ProbeConfigVersion string     `json:"probe_config_version,omitempty"`
+	LatencyChecked     *time.Time `json:"latency_checked_at,omitempty"`
 }
 
 type ProxyAccountSummary struct {
@@ -633,6 +635,11 @@ type UsageLog struct {
 	AccountID int64  `json:"account_id"`
 	RequestID string `json:"request_id"`
 	Model     string `json:"model"`
+	// ResponseModel is the final model that actually answered the request. It is
+	// only populated for regular users when the record's channel enables
+	// features_config.expose_response_model and it differs from Model. The
+	// intermediate mapping chain is never exposed.
+	ResponseModel *string `json:"response_model,omitempty"`
 	// ServiceTier records the OpenAI service tier used for billing, e.g. "priority" / "flex".
 	ServiceTier *string `json:"service_tier,omitempty"`
 	// ReasoningEffort is the client-requested effort (mapping-hidden, like Model).

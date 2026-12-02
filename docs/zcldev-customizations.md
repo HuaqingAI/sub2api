@@ -308,6 +308,48 @@
 - 上游新增分组名称/备注同步需主动开启；请求头身份变量仅支持 API Key 账号，后台请求缺少身份时不发送对应模板头。使用这些新功能时，应把实际上游分组信息、模板值及错误明细脱敏行为纳入客户端验收。
 - 本次逐文件 blob/补丁保留记录、执行脚本、数据库说明与验证日志保存在 `.git/zcldev-upgrade-v0.2.25/`；本文保存可随 merge 提交查阅的验收结论。
 
+### v0.2.26 合并与定制核对（2026-12-02）
+
+- 目标仓库：`https://github.com/Wei-Shaw/sub2api.git`。从 `upstream` 获取 annotated tag `v0.2.26`，tag 对象为 `bb3690b32171c0f6003b55e00ddb66a8026bbcdb`，解引用提交为 `9494105c7e350937a61bd78b3f913a5a10867f58`。
+- 升级前 `zcldev` HEAD：`c38ff10b78ac7c758a697dc9f7a0dec04e3686e5`，工作区干净；备份分支：`backup/zcldev-before-v0.2.26-20261202`。使用 `git merge --no-ff --no-commit v0.2.26`，验证完成后创建双亲 merge 提交。
+- 升级前相对 `v0.2.25` 的 **111 个本地差异文件**全部纳入逐文件 blob、定制补丁和行为核对，覆盖清单之外的历史修正、`.gitignore` 白名单、部署相关配置和 Mihomo 文档。更新本文前，91 个文件与基准完全相同，103 个文件的定制增删行相对新上游保持一致；其余为版本号、下述五个冲突文件及两个既有测试文件的新增回归，另新增 DTO 回归测试文件。
+- 五项定制均继续使用本地有效实现，同时整合本次上游独立改进。上游新增账号 `upstream_errors` 指标包含用于 provider 健康统计的上游错误，可能含已恢复成功的请求；它与 C04 的客户端可见报错统计不等效，两者分别保留。上游用户名列、代理账号数与弹窗刷新、实际响应模型显示等改动均保留。
+
+| 定制项 | 核对与验证结果 |
+|---|---|
+| C01：Request ID | 保留输入 trim、用量与两个错误入口转发、SQL 精确匹配、独立列、默认可见性、列设置持久化及 C04 联动。上游新增用户名列及导出不改变 Request ID 行为；与 C04 共 3 个前端文件、25 项通过，后端相关回归通过。 |
+| C02：关闭等待时间 | `main.go` 和原测试与基准一致，`TestParseShutdownTimeout` 通过；保留 Go duration、空白处理、默认 5 秒、非法及非正值回退和日志，以及解析结果到 `context.WithTimeout` / `Server.Shutdown` 的接入。 |
+| C03：批量映射 | 保留三种模式、通配符及 identity 校验、默认映射保护、逐账号 JSONB 锁和 outbox、无变化及其他字段更新、各自白名单、完成统计与后续失败结果、替换确认、结果页和选中/筛选基准账号同步草稿。前端 3 文件、126 项及后端回归通过；两个指定映射子用例在真实 PostgreSQL 通过，0 skip。 |
+| C04：账号报错统计 | 保留权限和 Ops 开关、共享筛选/SQL/分类、`COUNT(*)`、非空账号、客户端可见错误及 `cyber_policy` 特例、排序和名称回退。日期及筛选联动、请求序号保护、失败清空、加载/空态通过回归；未以新的 provider 指标替代此接口及图表。 |
+| C05：Mihomo 与邮件 | 保留任意节点配置、三列独立状态和时间、原节点 IP/位置、1 小时有效期、配置/采样缓存保护、独立 HEAD/204/TLS 探测、预算、手动与定时周期隔离、收件人重试、会话锁、导入导出及业务代理绑定。前端 4 文件、39 项和后端回归通过；四项真实 PostgreSQL 测试全部通过。 |
+
+### v0.2.26 冲突与兼容性处理
+
+- 文本冲突共 **5 个文件**：`backend/internal/handler/dto/mappers.go`、`backend/internal/handler/dto/types.go`、`backend/internal/service/admin_proxy.go`、`backend/internal/service/proxy.go`、`frontend/src/views/admin/ProxiesView.vue`。保留本地原节点/业务/出口状态、采样身份、配置版本、位置和各列过期逻辑，同时接入上游 `LatencyChecked` / `latency_checked_at`、出口 IP 展示及质量结果 `region/city`。
+- 新的 `latency_checked_at` 使用 `NodeCheckedAt`；普通旧缓存仍从 `UpdatedAt` 回填节点时间。质量检测有独立的 `quality_checked`，不能更新健康检测时间或覆盖三列采样。这是对上游通用时间戳逻辑的必要适配，防止一次质量检测使超过 1 小时的健康结果重新显示为有效。
+- 代理页面保留单次/批量操作中的配置签名和旧响应保护，整合质量检测成功时的位置更新和失败时清空旧位置。新增三项前端冲突回归，并增强手动检测时间断言；后端增加旧缓存、质量更新不能延长健康有效期、两种 DTO 时间戳及密码可见性的回归。
+- Wire 自动合并保留本地任务服务、handler 和 cleanup，同时接入上游 `NewUsageHandler` 的 `channelService` 与 `ProvideAccountUsageService` 的 `opsService`。`go run github.com/google/wire/cmd/wire diff ./cmd/server` 退出 0，diff 为空。
+- Ent schema/生成代码、依赖文件和全部 SQL 迁移相对基准未变。`251_proxy_test_tasks.sql` 的文件名及内容保持不变，blob 为 `9987901834e1c5e84871db0392e47cb6c75d9325`，继续按完整文件名及 checksum 管理。部署示例保留上游冷却时间说明修正和新增 Antigravity 思考摘要配置。
+- 上游 tag 内 `backend/cmd/server/VERSION` 仍为 `0.2.25`，本地 merge 后修正为 `0.2.26`；源码版本解析及 Windows/Linux 实际二进制 `-version` 均返回 **0.2.26**。
+
+### v0.2.26 验证范围
+
+- 前端定制回归 **10 文件、190 项**，根 Makefile 的 CI 关键回归 **31 文件、609 项**，额外上游变更 **20 文件、283 项**，本地用量集成 fixture **1 文件、3 项**；合计 **62 个不同文件、1085 项通过，0 fail、0 skip**。`lint:check`、`typecheck`、生产 `build`（含 i18n 检查）通过，产物用于下述后端嵌入构建。
+- Go 1.27.4 Windows 全量 unit：**61 个测试包通过，含子项 31270 PASS、0 FAIL、46 SKIP**，另 50 个包没有测试文件。命令为 `go test -json -p 4 -tags=unit -skip '^(TestCgroupMemoryLimit|TestPgDumperHoldsMigrationLockThroughReaderClose|TestPgDumperReleasesMigrationLockWhenProcessFails|TestPgDumperReportsUnlockFailureAndDiscardsConnection)$' ./...`。四个显式平台排除项已在 Linux 补验；46 个既有条件跳过涉及独立数据库/Redis、外部网络或凭据、平台权限、历史数据和本地插件等，其中 repository 的 20 项已在下述 Linux unit 真实通过，其余不计入通过声明。逐项原因保存在 `backend-unit-summary.json`。
+- 新编译的 Linux 完整 repository unit 在独立 PostgreSQL 18.1 执行：**718 个顶层测试，含子项 1273 PASS、0 FAIL、0 SKIP**。包括 C05 的元数据往返、迁移幂等/任务 CRUD/手动周期隔离、启用任务并发唯一性、配置编辑与执行串行及取消释放锁四项真实数据库测试，以及 Windows 缺少 `sh` 的 PgDumper 用例。
+- 新编译的原版 repository integration harness 在隔离 PostgreSQL 18.1 / Redis 8.4 成功执行全部 **306 个 SQL 迁移**。C03 两个映射子用例、上游账号错误次数一项、sticky CAS 五项，共 **8 个目标用例通过**；含三个 suite 汇总为 **11 PASS、0 FAIL、0 SKIP**。未运行完整 `-tags=integration ./...`。
+- Linux sysutil **3 个顶层、9 个子项全部通过**，补验 Windows 符号链接权限受限场景。数据库测试容器和匿名卷已清理，执行前后原有 5 个容器和 5 个卷集合一致。
+- Windows/amd64 和 Linux/amd64 的 `CGO_ENABLED=0 go build -tags embed -trimpath` 通过，两平台实际版本显示正确。最终 `golangci-lint v2.14.0` 为 **0 issues**，Wire diff、`git diff --check` 通过。
+- 部署安全、Gateway 环境变量、运行资源、Caddy 缓存、simple mode 五个 shell 检查及 Apple 部署脚本语法检查通过；使用隔离副本统一 LF，实际部署文件未作换行修改。依赖 macOS 的 Apple container 行为测试未运行。
+
+### v0.2.26 待实机确认项
+
+- 真实 Mihomo 监听器、控制器组名与业务端口绑定、原节点断链后的 fallback 接管、SMTP 告警/恢复/失败收件人重试、重启与多 Pod 行为，仍需按部署文档在隔离环境验收。
+- 真实管理页面数据与报错明细核对、刷新后的列设置、快速连续筛选/接口故障，以及真实多账号追加/替换模型映射操作，仍需浏览器实机验收。
+- 在途请求下的 SIGTERM 等待及 `SHUTDOWN_TIMEOUT` 与容器终止宽限期配合，仍需运行环境确认；本次未修改历史账号或实际部署配置，也未进行生产探测或投递真实邮件。
+- 本次上游兼容性变化需纳入客户端/计费验收：Chat→Responses 因 length 截断改以 `response.incomplete` 收尾；Antigravity 全池配额耗尽返回 503/502；原生 Anthropic 流中断时已上报的 output_tokens 纳入用量及计费；Kimi `k3.1-pro` 使用参考价格。相关上游实现与回归完整保留。
+- 逐文件保留证据、冲突说明、执行脚本、测试摘要与日志位于 `.git/zcldev-upgrade-v0.2.26/`；本文保存随 merge 提交维护的结论。
+
 ## 以后升级可复用的提示词
 
 > 将上游仓库 https://github.com/Wei-Shaw/sub2api 的 `<目标 tag，例如 v0.2.22>` 通过 merge 合并到本地 `zcldev` 分支。

@@ -36,6 +36,7 @@ describe('proxy monitoring integration', () => {
     const cells = wrapper.findAllComponents(ProxyHealthCell)
     expect(cells).toHaveLength(3)
     for (const cell of cells) expect(cell.props('proxy')).toMatchObject({ node_status: 'unhealthy', business_status: 'healthy', preferred_node: 'us2', sampled_pod: 'pod-a' })
+    expect(cells[0].props('proxy').latency_checked_at).toBe(result.node_checked_at)
   })
   it('saves custom node metadata without deriving a port or group and clears it together', async () => {
     const wrapper = mountView(); await flushPromises()
@@ -93,5 +94,33 @@ describe('proxy monitoring integration', () => {
     const qualityButton = button(wrapper, 'admin.proxies.qualityCheck')
     await qualityButton.trigger('click'); await flushPromises()
     expect(wrapper.findComponent(ProxyHealthCell).props('proxy')).toMatchObject({ node_status: 'unhealthy', business_status: 'healthy', preferred_node: 'us2', sampled_pod: 'pod-a', node_checked_at: checkedAt })
+  })
+  it.each(['pass', 'fail'] as const)('refreshes quality location and latency after base connectivity %s without replacing monitoring samples or health timestamps', async status => {
+    const checkedAt = '2026-12-02T00:00:00Z'
+    api.list.mockResolvedValue({ items: [{ ...base, node_status: 'healthy', node_checked_at: checkedAt, latency_checked_at: checkedAt, business_status: 'healthy', business_checked_at: checkedAt, preferred_node: 'us1', route_status: 'healthy', route_checked_at: checkedAt, sample_id: 'connectivity-1', sampled_pod: 'pod-a', probe_config_version: 'config-1', latency_status: 'success', ip_address: '192.0.2.1', country: 'old country', region: 'old region', city: 'old city' }], total: 1, pages: 1 })
+    api.checkProxyQuality.mockResolvedValue({ summary: 'quality', score: status === 'pass' ? 100 : 0, grade: 'A', checked_at: Date.now() / 1000, base_latency_ms: 42, exit_ip: '192.0.2.2', country: 'United States', country_code: 'US', region: 'California', city: 'Los Angeles', passed_count: status === 'pass' ? 1 : 0, warn_count: 0, failed_count: status === 'fail' ? 1 : 0, challenge_count: 0, items: [{ target: 'base_connectivity', status }] })
+    const wrapper = mountView(); await flushPromises()
+    await button(wrapper, 'admin.proxies.qualityCheck').trigger('click'); await flushPromises()
+    const proxy = wrapper.findComponent(ProxyHealthCell).props('proxy')
+    expect(proxy).toMatchObject({ node_status: 'healthy', node_checked_at: checkedAt, business_status: 'healthy', business_checked_at: checkedAt, preferred_node: 'us1', route_status: 'healthy', route_checked_at: checkedAt, sample_id: 'connectivity-1', sampled_pod: 'pod-a', probe_config_version: 'config-1', latency_status: status === 'pass' ? 'success' : 'failed', latency_checked_at: checkedAt })
+    expect(proxy.ip_address).toBe(status === 'pass' ? '192.0.2.2' : undefined)
+    expect(proxy.latency_ms).toBe(status === 'pass' ? 42 : undefined)
+    expect(proxy.country).toBe(status === 'pass' ? 'United States' : undefined)
+    expect(proxy.region).toBe(status === 'pass' ? 'California' : undefined)
+    expect(proxy.city).toBe(status === 'pass' ? 'Los Angeles' : undefined)
+  })
+  it('keeps monitoring samples and health timestamps when batch quality checks clear a failed location', async () => {
+    const checkedAt = '2026-12-02T00:00:00Z'
+    const row = { ...base, node_status: 'healthy', node_checked_at: checkedAt, latency_checked_at: checkedAt, business_status: 'healthy', business_checked_at: checkedAt, preferred_node: 'us1', route_status: 'healthy', route_checked_at: checkedAt, sample_id: 'connectivity-1', sampled_pod: 'pod-a', probe_config_version: 'config-1', latency_status: 'success', ip_address: '192.0.2.1', city: 'old city' }
+    const page = { items: [row], total: 1, pages: 1 }
+    api.list.mockResolvedValueOnce(page).mockResolvedValueOnce(page).mockImplementationOnce(() => new Promise(() => {}))
+    api.checkProxyQuality.mockResolvedValue({ summary: 'base connectivity failed', score: 0, grade: 'F', checked_at: Date.now() / 1000, passed_count: 0, warn_count: 0, failed_count: 1, challenge_count: 0, items: [{ target: 'base_connectivity', status: 'fail' }] })
+    const wrapper = mountView(); await flushPromises()
+    await button(wrapper, 'admin.proxies.batchQualityCheck').trigger('click'); await flushPromises()
+    expect(api.checkProxyQuality).toHaveBeenCalledWith(base.id)
+    const proxy = wrapper.findComponent(ProxyHealthCell).props('proxy')
+    expect(proxy).toMatchObject({ node_status: 'healthy', node_checked_at: checkedAt, latency_checked_at: checkedAt, business_status: 'healthy', preferred_node: 'us1', sample_id: 'connectivity-1', sampled_pod: 'pod-a', probe_config_version: 'config-1', latency_status: 'failed' })
+    expect(proxy.ip_address).toBeUndefined()
+    expect(proxy.city).toBeUndefined()
   })
 })

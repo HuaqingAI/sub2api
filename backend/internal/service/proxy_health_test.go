@@ -482,6 +482,7 @@ func TestProxyHealthCacheExpiresColumnsIndependently(t *testing.T) {
 	require.Equal(t, ProxyHealthHealthy, rows[0].NodeStatus)
 	require.Equal(t, ProxyHealthHealthy, rows[0].BusinessStatus)
 	require.Equal(t, ProxyHealthUnknown, rows[0].RouteStatus)
+	require.Equal(t, &fresh, rows[0].LatencyChecked)
 	require.Empty(t, rows[0].PreferredNode)
 	require.Equal(t, "us2", cache.value.PreferredNode, "list expiry must not mutate the cached sample")
 }
@@ -489,6 +490,8 @@ func TestProxyHealthCacheExpiresColumnsIndependently(t *testing.T) {
 func TestProxyQualitySnapshotPreservesThreeColumnSample(t *testing.T) {
 	p := healthTestProxy()
 	info := newProxyProbeSnapshot(p)
+	old := time.Now().Add(-61 * time.Minute)
+	info.NodeCheckedAt, info.BusinessCheckedAt = &old, &old
 	info.NodeStatus, info.BusinessStatus, info.PreferredNode = ProxyHealthUnhealthy, ProxyHealthHealthy, "us2"
 	info.RouteStatus, info.IsBackup = ProxyHealthHealthy, true
 	cache := &healthMemoryCache{value: info}
@@ -500,4 +503,39 @@ func TestProxyQualitySnapshotPreservesThreeColumnSample(t *testing.T) {
 	require.Equal(t, info.SampleID, cache.value.SampleID)
 	require.Equal(t, info.NodeCheckedAt, cache.value.NodeCheckedAt)
 	require.Equal(t, "192.0.2.1", cache.value.IPAddress)
+
+	// The cache's update time and the quality result are recent, but neither
+	// observation renews the original-node sample's one-hour validity.
+	rows := []ProxyWithAccountCount{{Proxy: *p}}
+	s.attachProxyLatency(context.Background(), rows)
+	require.Equal(t, &old, rows[0].LatencyChecked)
+	require.NotEqual(t, &info.UpdatedAt, rows[0].LatencyChecked)
+	require.Equal(t, ProxyHealthUnknown, rows[0].NodeStatus)
+	require.Equal(t, ProxyHealthUnknown, rows[0].BusinessStatus)
+	require.Equal(t, "A", rows[0].QualityGrade)
+}
+
+func TestProxyHealthLatencyCheckedSupportsLegacyCache(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		age    time.Duration
+		status string
+	}{
+		{name: "fresh", age: -30 * time.Minute, status: ProxyHealthHealthy},
+		{name: "expired", age: -61 * time.Minute, status: ProxyHealthUnknown},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			checkedAt := time.Now().Add(tt.age)
+			cache := &healthMemoryCache{value: &ProxyLatencyInfo{Success: true, UpdatedAt: checkedAt}}
+			s := &adminServiceImpl{proxyLatencyCache: cache}
+			rows := []ProxyWithAccountCount{{Proxy: Proxy{ID: 1}}}
+			s.attachProxyLatency(context.Background(), rows)
+			require.Equal(t, &checkedAt, rows[0].LatencyChecked)
+			require.Equal(t, &checkedAt, rows[0].NodeCheckedAt)
+			require.Equal(t, tt.status, rows[0].NodeStatus)
+			require.Equal(t, tt.status, rows[0].BusinessStatus)
+			require.Equal(t, ProxyRouteNotApplicable, rows[0].RouteStatus)
+			require.Nil(t, cache.value.NodeCheckedAt, "reading legacy data must not rewrite the cache")
+		})
+	}
 }
