@@ -88,6 +88,7 @@
 - 后端：[`account_handler.go`](../backend/internal/handler/admin/account_handler.go)、[`admin_account.go`](../backend/internal/service/admin_account.go)、[`admin_service.go`](../backend/internal/service/admin_service.go)、[`account_service.go`](../backend/internal/service/account_service.go)、[`account_repo.go`](../backend/internal/repository/account_repo.go)。升级需同时检查输入结构、JSONB 更新和 scheduler outbox。
 - 自动测试：[`account_handler_mixed_channel_test.go`](../backend/internal/handler/admin/account_handler_mixed_channel_test.go) 的 `TestBulkUpdatePassesModelMappingMode`；[`account_repo_model_mapping_test.go`](../backend/internal/repository/account_repo_model_mapping_test.go) 的追加、无变化、其他字段更新、默认映射保护及保白名单替换测试。
 - service 测试需 `unit` tag：[`admin_service_bulk_update_test.go`](../backend/internal/service/admin_service_bulk_update_test.go) 的 `TestAdminServiceBulkUpdateAccountsModelMappingMode`、`TestAdminServiceBulkUpdateKeepsMappingStatsWhenGroupBindingFails`。
+- 调度缓存兼容回归需 `unit` tag：[`scheduler_cache_write_unit_test.go`](../backend/internal/repository/scheduler_cache_write_unit_test.go) 的 `TestSchedulerCacheWriteAccountIDsMappingOnlyUpdateRefreshesRouting`，验证仅模型映射改变时，追加、替换别名和清空别名均刷新热快照与完整账号；相同映射重复写入不推进 revision。
 - 数据库集成测试需 `integration` tag：[`account_repo_integration_test.go`](../backend/internal/repository/account_repo_integration_test.go) 中 `TestAccountRepoSuite` 的 `TestBulkUpdate_AppendModelMappingPerAccount`、`TestBulkUpdate_ReplaceMappingsKeepsEachWhitelist`。
 - 前端测试：[`BulkEditAccountModal.spec.ts`](../frontend/src/components/account/__tests__/BulkEditAccountModal.spec.ts)、[`AccountsView.bulkEdit.spec.ts`](../frontend/src/views/admin/__tests__/AccountsView.bulkEdit.spec.ts)。
 - 人工验收：选择白名单及别名各不相同的多个账号，分别验证追加、冲突、替换确认、清空别名、其他字段同时更新、同步草稿及逐账号结果。
@@ -349,6 +350,48 @@
 - 在途请求下的 SIGTERM 等待及 `SHUTDOWN_TIMEOUT` 与容器终止宽限期配合，仍需运行环境确认；本次未修改历史账号或实际部署配置，也未进行生产探测或投递真实邮件。
 - 本次上游兼容性变化需纳入客户端/计费验收：Chat→Responses 因 length 截断改以 `response.incomplete` 收尾；Antigravity 全池配额耗尽返回 503/502；原生 Anthropic 流中断时已上报的 output_tokens 纳入用量及计费；Kimi `k3.1-pro` 使用参考价格。相关上游实现与回归完整保留。
 - 逐文件保留证据、冲突说明、执行脚本、测试摘要与日志位于 `.git/zcldev-upgrade-v0.2.26/`；本文保存随 merge 提交维护的结论。
+
+### v0.2.27 合并与定制核对（2026-12-03）
+
+- 目标仓库：`https://github.com/Wei-Shaw/sub2api.git`。从 `upstream` 获取并核对 annotated tag `v0.2.27`，tag 对象为 `bf6ede462a9d8c4a499a45df7340625b80571756`，解引用提交为 `4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5`。
+- 升级前 `zcldev` HEAD：`c83fb4f85003999da3c6ce19e099f37865f66bf6`，工作区干净；备份分支：`backup/zcldev-before-v0.2.27-20261203`。使用 `git merge --no-ff --no-commit v0.2.27`，验证完成后创建双亲 merge 提交。
+- 升级前相对 `v0.2.26` 的 **116 个本地差异文件**全部纳入逐文件 blob 和定制增删行核对。更新本文及增加缓存回归前，106 个文件与基准完全相同，111 个文件的定制增删行相对新上游保持一致；其余为版本号和已被上游原样吸收的 4 个 Codex 上下文修复文件。部署相关配置、Mihomo 文档、`.gitignore` 白名单和清单之外的历史测试修正均保留。
+- 五项定制继续使用升级前的有效实现，无需替换为其他实现。此前 cherry-pick 的 #9152 / #9194 已进入本次上游 tag；其 4 个文件同时与升级前代码和目标 tag 完全一致，直接整合上游实现，没有重复修改或扩大无 `call_id` 条目的放行范围。
+
+| 定制项 | 核对与验证结果 |
+|---|---|
+| C01：Request ID | 保留输入 trim、用量与两个错误入口全链路转发、SQL 精确匹配、独立列及默认布局、列设置持久化、与 C04 联动。上游仅改进 Excel 图片成本列与数值导出，不改变筛选或请求 ID。handler/repository 回归通过；与 C04 共 3 个前端文件、26 项通过。 |
+| C02：关闭等待时间 | `main.go` 与原测试同基准一致；保留 Go duration、首尾空白、默认 5 秒、非法及非正值回退与日志，以及 `context.WithTimeout` / `Server.Shutdown` 接入。`TestParseShutdownTimeout` 通过，实际在途请求关闭见待确认项。 |
+| C03：批量映射 | 保留三种模式、源通配符与 identity 校验、默认映射保护、逐账号 JSONB 锁/outbox、无变化及其他字段更新、各账号白名单、完成统计和后续失败结果、替换确认、结果页与基准账号同步草稿。前端 3 文件、126 项和后端回归通过；两个指定子用例在真实 PostgreSQL 通过。新增缓存交界回归验证映射变更不会被上游“跳过未变化写入”优化漏掉。 |
+| C04：账号报错统计 | 保留权限与 Ops 开关、共享筛选/SQL/分类、`COUNT(*)`、非空账号、客户端可见错误及 `cyber_policy` 特例、排序和名称回退、日期/Request ID 等筛选联动、旧响应保护及失败清空。相关 handler/repository 与前端回归通过；仍与可包含已恢复尝试的 provider 上游错误指标分别保留。 |
+| C05：Mihomo 与邮件 | 保留任意节点配置、三列独立状态/时间、原节点 IP/位置、1 小时有效期、配置/采样版本缓存保护、独立 HEAD/204/TLS 探测、运行预算、手动/定时周期隔离、收件人重试、会话锁、导入导出和业务代理绑定。前端 4 文件、39 项及后端回归通过；4 项真实 PostgreSQL 测试全部通过，无跳过。 |
+
+### v0.2.27 冲突与兼容性处理
+
+- 唯一文本冲突是 `backend/cmd/server/VERSION`：本地为 `0.2.26`，上游为 `0.2.27`，采用上游新版本号。没有需要重写本地生产逻辑的语义冲突；本轮额外受版本控制修改仅为本文和一项缓存回归测试。
+- 后端路由自动合并新增上游风控账号搜索入口，同时保留 C04 账号报错分布和 C05 代理任务路由。前端 `UsageView.vue` 及其测试、types 和四个中英文 accounts/dashboard 文件自动吸收上游新增行为，38 个前端定制文件的原定制增删内容全部保留。
+- 上游调度缓存新增按 payload 跳过未变化写入。`model_mapping` 仍参与完整账号 payload，发生变化会更新账号及 revision，使热快照重新读取；新增 `TestSchedulerCacheWriteAccountIDsMappingOnlyUpdateRefreshesRouting` 覆盖追加、替换别名、清空别名及重复提交，并验证实际路由映射结果。
+- Wire 声明及生成结果相对基准不变，`go run github.com/google/wire/cmd/wire diff ./cmd/server` 退出 0、diff 为空。本地 Mihomo 任务服务、handler 和 cleanup 接线完整保留。
+- Ent schema/生成代码及全部 SQL 迁移相对基准均未变。`251_proxy_test_tasks.sql` 的完整文件名和内容保持不变，blob 仍为 `9987901834e1c5e84871db0392e47cb6c75d9325`；原版 PostgreSQL/Redis 集成 harness 成功完成全量迁移初始化，C05 迁移幂等回归通过。
+- `go.mod` 随上游将 `golang.org/x/image` 从 v0.41.0 升至 v0.45.0；`go.sum` 自动合并保留本地工具依赖 checksum。部署示例吸收上游 Antigravity 转发地址、429 冷却时间和 `gateway.retry_after_max_seconds` 配置，未改动实际部署或历史账号配置。
+
+### v0.2.27 验证范围
+
+- 前端定制回归 **10 文件、191 项**，根 Makefile 的 CI 关键回归 **31 文件、613 项**，额外上游变更 **8 文件、84 项**，本地用量集成 fixture **1 文件、3 项**；合计 **50 个不同文件、891 项通过，0 fail、0 skip**。`lint:check`、`typecheck`、生产 `build`（含 i18n 检查）通过，产物用于后端嵌入构建。
+- 后端定制针对性回归含子项 **138 PASS、0 FAIL、0 SKIP**；新增缓存回归及代理字段 presence 补验含子项 **14 PASS、0 FAIL、0 SKIP**。以上与全量 unit 存在重叠，不另行累计为总测试数。
+- Go 1.27.4 Windows 全量 unit：**61 个测试包通过，含子项 31508 PASS、0 FAIL、46 SKIP**，另 50 个包无测试文件；命令为 `go test -json -p 4 -tags=unit -skip '^(TestCgroupMemoryLimit|TestPgDumperHoldsMigrationLockThroughReaderClose|TestPgDumperReleasesMigrationLockWhenProcessFails|TestPgDumperReportsUnlockFailureAndDiscardsConnection)$' ./...`。四项显式平台排除已由下列 Linux 测试补验。46 个既有条件跳过涉及独立 PostgreSQL/Redis、外部网络或凭据、平台权限、历史数据和本地插件，其中 repository 的 20 项已在 Linux 完整 unit 中真实执行通过，其余不计入通过声明；逐项原因见 `backend-unit-summary.json`。
+- 新编译的 Linux 完整 repository unit 在独立 PostgreSQL 18.1 执行：**725 个顶层测试，含子项 1287 PASS、0 FAIL、0 SKIP**。包括 C05 元数据往返、迁移幂等/任务 CRUD/手动周期隔离、启用任务并发唯一性、配置编辑与执行串行及取消释放锁四项真实数据库测试，以及 Windows 缺少 `sh` 的 PgDumper 用例。
+- 新编译的原版 repository integration harness 在隔离 PostgreSQL 18.1 / Redis 8.4.8 执行：C03 两个映射子用例、账号上游错误次数一项、sticky CAS 五项，共 **8 个目标子用例通过**；含三个 suite 汇总为 **11 PASS、0 FAIL、0 SKIP**。未运行完整 `-tags=integration ./...`。
+- Linux sysutil **3 个顶层、9 个子项全部通过**，补验 Windows 符号链接权限受限场景。数据库测试容器和匿名卷已清理，执行前后原有 5 个容器和 5 个卷的集合与原容器状态一致。
+- Windows/amd64 和 Linux/amd64 的 `CGO_ENABLED=0 go build -tags embed -trimpath` 通过，两平台实际执行 `-version` 均显示 **0.2.27**。源码版本解析通过；全量 `golangci-lint v2.14.0` 及新增测试后的 repository 包复验均为 **0 issues**；Wire diff 和 `git diff --check` 通过。
+- 部署安全、Gateway 环境变量、运行资源、Caddy 缓存、simple mode 五个 shell 检查及 Apple 部署/发布镜像脚本语法检查通过；发布辅助工具 Python **12 项测试通过**。检查使用隔离 LF 副本，未修改实际部署文件换行；依赖 macOS 的 Apple container 行为测试未运行。发布工具最初在 Windows 遇到默认 GBK 编码和 WSL bash 路径限制，在其 Linux 环境中补验通过。
+
+### v0.2.27 待实机确认项
+
+- 真实 Mihomo 监听器、控制器组名与业务端口绑定、原节点断链后的 fallback 接管、SMTP 告警/恢复/失败收件人重试、重启与多 Pod 行为，仍需按部署文档在隔离环境验收；本次未运行生产探测或投递真实邮件。
+- 真实管理页面数据与报错明细核对、刷新后的列设置、快速连续筛选/接口故障，以及真实多账号追加/替换模型映射操作，仍需浏览器验收。在途请求下的 SIGTERM 等待及容器终止宽限期配合也需运行环境确认。
+- 保留本次上游兼容性变化，部署验收需关注：风控配置排除账号后，审计移到选号后且被拦截请求的 RPM/预占/并发不会回滚；出字前连接重置会同账号重试一次，可能造成上游重复计费；429/503 的 Retry-After 默认上限 300 秒；Gemini 4 Argon/Carbon 正式价翻倍；Responses 转 Anthropic 的 thinking token 预算自动抬高；Codex 配置模板使用 `[sandbox_workspace_write] network_access = true`，保留隐藏自动模式需主动开启。Antigravity system 消息保留原位可能改变 cache_read 占比。
+- 本次逐文件保留证据、审查报告、数据库说明、执行脚本和验证日志保存在 `.git/zcldev-upgrade-v0.2.27/`；本文保存随 merge 提交维护的结论。
 
 ## 以后升级可复用的提示词
 
