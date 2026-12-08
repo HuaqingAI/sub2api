@@ -81,6 +81,7 @@
 - 追加模式返回逐账号新增、相同、冲突及未变化统计；显式映射操作展示逐账号成功/失败结果，结果页保留到用户关闭。后续绑定组等步骤失败时，仍保留已完成的追加统计。
 - 普通白名单编辑保留完整映射提交方式；白名单留空可通过空对象表达支持所有模型。
 - “同步上游模型”使用基准账号获取模型：选中账号模式取首个选择账号，筛选模式取预览基准账号。同步写入批量草稿，再以追加方式保存；失败不改草稿，丢弃未保存同步内容前需确认。
+- Ollama Cloud 保存期定价校验按所选模式的最终映射执行：追加时检查保留的旧映射且忽略未生效的冲突目标，仅替换别名时检查保留的白名单，清空别名和完整替换仍保持各自语义；同时修改 `base_url` 时保留上游多协议 `api_base_urls` 同步。
 
 ### 关键位置与验证
 
@@ -88,6 +89,7 @@
 - 后端：[`account_handler.go`](../backend/internal/handler/admin/account_handler.go)、[`admin_account.go`](../backend/internal/service/admin_account.go)、[`admin_service.go`](../backend/internal/service/admin_service.go)、[`account_service.go`](../backend/internal/service/account_service.go)、[`account_repo.go`](../backend/internal/repository/account_repo.go)。升级需同时检查输入结构、JSONB 更新和 scheduler outbox。
 - 自动测试：[`account_handler_mixed_channel_test.go`](../backend/internal/handler/admin/account_handler_mixed_channel_test.go) 的 `TestBulkUpdatePassesModelMappingMode`；[`account_repo_model_mapping_test.go`](../backend/internal/repository/account_repo_model_mapping_test.go) 的追加、无变化、其他字段更新、默认映射保护及保白名单替换测试。
 - service 测试需 `unit` tag：[`admin_service_bulk_update_test.go`](../backend/internal/service/admin_service_bulk_update_test.go) 的 `TestAdminServiceBulkUpdateAccountsModelMappingMode`、`TestAdminServiceBulkUpdateKeepsMappingStatsWhenGroupBindingFails`。
+- Ollama 交界回归：[`admin_account_mapping_pricing_test.go`](../backend/internal/service/admin_account_mapping_pricing_test.go) 的 `TestAdminBulkUpdateOllamaPricingUsesEffectiveModelMapping`；真实 PostgreSQL 的 `TestBulkUpdate_OllamaBaseURLWithModelMappingModes` 验证追加/替换别名与多协议地址同步共存。
 - 调度缓存兼容回归需 `unit` tag：[`scheduler_cache_write_unit_test.go`](../backend/internal/repository/scheduler_cache_write_unit_test.go) 的 `TestSchedulerCacheWriteAccountIDsMappingOnlyUpdateRefreshesRouting`，验证仅模型映射改变时，追加、替换别名和清空别名均刷新热快照与完整账号；相同映射重复写入不推进 revision。
 - 数据库集成测试需 `integration` tag：[`account_repo_integration_test.go`](../backend/internal/repository/account_repo_integration_test.go) 中 `TestAccountRepoSuite` 的 `TestBulkUpdate_AppendModelMappingPerAccount`、`TestBulkUpdate_ReplaceMappingsKeepsEachWhitelist`。
 - 前端测试：[`BulkEditAccountModal.spec.ts`](../frontend/src/components/account/__tests__/BulkEditAccountModal.spec.ts)、[`AccountsView.bulkEdit.spec.ts`](../frontend/src/views/admin/__tests__/AccountsView.bulkEdit.spec.ts)。
@@ -392,6 +394,48 @@
 - 真实管理页面数据与报错明细核对、刷新后的列设置、快速连续筛选/接口故障，以及真实多账号追加/替换模型映射操作，仍需浏览器验收。在途请求下的 SIGTERM 等待及容器终止宽限期配合也需运行环境确认。
 - 保留本次上游兼容性变化，部署验收需关注：风控配置排除账号后，审计移到选号后且被拦截请求的 RPM/预占/并发不会回滚；出字前连接重置会同账号重试一次，可能造成上游重复计费；429/503 的 Retry-After 默认上限 300 秒；Gemini 4 Argon/Carbon 正式价翻倍；Responses 转 Anthropic 的 thinking token 预算自动抬高；Codex 配置模板使用 `[sandbox_workspace_write] network_access = true`，保留隐藏自动模式需主动开启。Antigravity system 消息保留原位可能改变 cache_read 占比。
 - 本次逐文件保留证据、审查报告、数据库说明、执行脚本和验证日志保存在 `.git/zcldev-upgrade-v0.2.27/`；本文保存随 merge 提交维护的结论。
+
+### v0.2.28 合并与定制核对（2026-12-08）
+
+- 目标仓库为 `https://github.com/Wei-Shaw/sub2api.git`；已核对远端 annotated tag `v0.2.28`，tag object 为 `1ba895e11553de878f6a1f2af02f9293b5687a4b`，commit 为 `aa5d53fe81509314f371d53e3b3aa6495ac88b00`。
+- 升级前 `zcldev` HEAD 为 `cf02d1802b9f65692cdd1903cf31870832974f5f`；备份分支为 `backup/zcldev-before-v0.2.28-20261208`。在原 `zcldev` 执行 `git merge --no-ff --no-commit v0.2.28` 后处理冲突，以双亲 merge 提交完成。
+- 以升级前最终代码为准，检查相对 `v0.2.27` 的全部 **112 个本地差异文件**（后端 71、前端 38、其他 3）。五项定制没有被上游等效功能替代；除下述兼容适配、新增回归及本清单更新外，原有定制补丁完整保留。
+
+| 定制项 | 核对与验证结果 |
+|---|---|
+| C01：Request ID | 保留输入 trim、用量及两个错误入口全链路转发、SQL 精确匹配、独立列和默认布局、列设置持久化、与 C04 联动。相关生产文件与基线相同；handler/repository 回归及 C01/C04 共 26 项前端回归通过。 |
+| C02：关闭等待时间 | `main.go` 与解析测试和基线相同；Go duration、空白处理、默认 5 秒、非法/非正值回退与日志、Shutdown context 接入保留。解析回归通过；在途请求下真实 SIGTERM 仍待部署环境确认。 |
+| C03：批量模型映射 | 保留三种模式、源通配符/identity 校验、默认映射保护、逐账号锁/JSONB/no-op/outbox、追加统计及后续绑定失败结果、替换确认、同步草稿和结果页。适配新版 Ollama 定价门禁与多协议地址同步，详见下方；126 项前端回归、后端定向测试和三个真实 PostgreSQL 映射子用例通过。 |
+| C04：账号报错统计 | 保留权限及 Ops 开关、共用筛选/SQL/分类、COUNT(*)、非空账号、客户端可见口径和 cyber_policy 特例、排序及名称回退、图表交互和旧响应保护。仍与包含已恢复上游尝试的 provider 指标分别统计；相关后端及前端回归通过。 |
+| C05：Mihomo 与邮件 | 保留任意节点配置、三列独立状态/时间、原节点 IP/位置、1 小时有效期、独立 HEAD/204/TLS 探测、配置/采样缓存保护、五分钟预算、手动/定时周期隔离、收件人重试、持久化与会话锁、导入导出和业务代理绑定。39 项前端回归及后端回归通过；四项真实 PostgreSQL 测试全部执行通过。 |
+
+### v0.2.28 冲突与兼容性处理
+
+- 唯一文本冲突为 `backend/internal/repository/account_repo.go` 的批量凭据更新：本地通过组合 JSONB 表达式实现追加/保白名单替换，上游新增 Ollama `base_url` 到 `api_base_urls` 的三协议地址同步。将上游同步逻辑并入本地统一表达式，再应用模型映射，保留其他凭据、账号锁、无变化不写入、统计及 scheduler outbox；同时保留上游身份变化的 SQL NULL 判断修复。
+- 自动合并后的 Ollama 保存期定价预检原本只模拟整张映射替换，会漏查追加保留的旧目标或白名单，也会误查实际未生效的冲突目标。现在按 `append` / `replace_mappings` / `replace` 的真实结果校验，按原始 JSONB 键值保留已有映射，配合前端清除 `extra.allowed_models` 的行为；保留上游对存量维护性编辑的放行规则。新增七个服务层交界场景，以及真实 PostgreSQL 的地址同步与追加/替换别名组合回归。
+- 前端自动合并吸收 Ollama 表单/额度/凭据、代理名称和 host 搜索及新平台类型；原有 38 个前端差异文件的定制增删内容全部完整保留。没有额外改写前端定制实现。
+- Wire 声明/生成结果保留本地代理任务 repository、service、handler、runner 和 cleanup，同时适配上游 billing service 与 gateway handler 参数；Wire diff 为空。Ent 新增的 Ollama monitor provider 与本地 proxy 字段/生成访问器并存。
+- `251_proxy_test_tasks.sql` 完整文件名及内容不变，blob 仍为 `9987901834e1c5e84871db0392e47cb6c75d9325`。新增上游 `243_ollama_cloud_channel_monitor_provider.sql` 无编号/名称冲突；runner 按完整文件名及 checksum 判断，不按已应用最大编号跳过。原版 integration harness 完成全量迁移初始化，迁移重入及并发锁回归通过；本次没有升级实际业务数据库。
+- `go.mod`/`go.sum` 没有上游依赖差异，本地 checksum 保留；前端按 frozen lockfile 吸收上游 dompurify 3.5.1、vue-i18n/@intlify 11.4.25。部署示例新增默认关闭的 simple-mode group isolation 和上游 gzip host 白名单，现有本地配置保留。
+- Composite ownership 短 TTL 缓存在升级前已存在，默认 15 秒、可配置 10～30 秒；其失效入口没有生产调用也属基线现状。本轮保留既有语义，scheduler mapping/revision 热快照回归不等同于 Composite 归属立即更新的端到端保证。
+
+### v0.2.28 验证范围
+
+- 前端 **55 个不同文件、1060 项通过，0 fail、0 skip**：本地定制 10 文件/191 项、根 Makefile critical 31/638、其余上游变更 13/228、清单外本地 usage fixture 1/3。`lint:check`、`typecheck`、生产 `build`（含 i18n 检查）通过，产物用于后端 embed 构建。
+- C02/C03 后端定向回归 **65 PASS、0 FAIL、0 SKIP**；最终七个新增门禁场景及父测试 **8 PASS、0 FAIL、0 SKIP**。这些测试与完整 unit 有重叠，不累计为独立总数。
+- Go 1.27.4 Windows 完整 unit 最终复验：**61 个测试包通过，含子项 32698 PASS、0 FAIL、46 SKIP**，另 50 个包无测试文件。命令为 `go test -json -p 4 -tags=unit -skip '^(TestCgroupMemoryLimit|TestPgDumperHoldsMigrationLockThroughReaderClose|TestPgDumperReleasesMigrationLockWhenProcessFails|TestPgDumperReportsUnlockFailureAndDiscardsConnection)$' ./...`。四项显式平台排除由下述 Linux repository/sysutil 补验；46 项条件跳过原因保存在 `backend-unit-summary.json`，未实际补验的项目不计为通过。
+- 新编译 Linux repository 完整 unit：**741 个顶层测试，含子项 1317 PASS、0 FAIL、0 SKIP**。四项 C05 PostgreSQL 测试全部通过，覆盖元数据往返、迁移/CRUD/手动周期隔离、启用任务并发唯一性、配置编辑与执行串行及取消释放锁。
+- 新编译原版 repository integration harness 在隔离 PostgreSQL 18.1 / Redis 8.4.8 执行：**14 PASS、0 FAIL、0 SKIP**，覆盖 C03 三个目标映射子用例、五项 sticky CAS、账号上游错误计数、迁移重入及并发锁。未运行完整 `-tags=integration ./...`。Linux sysutil **12 PASS、0 FAIL、0 SKIP**。
+- Windows/amd64 与 Linux/amd64 的 `CGO_ENABLED=0 go build -tags embed -trimpath` 通过，两平台实际执行 `-version` 均显示 **0.2.28**；源码版本解析、全量 `golangci-lint v2.14.0`（**0 issues**）、Wire diff、`git diff --check` 通过。
+- 五个部署 shell 检查、Apple 部署/发布镜像脚本语法检查、发布工具 Python **12 项测试**通过。检查使用隔离 LF 副本，未改写实际部署配置换行；依赖 macOS 的 Apple container 行为测试未运行。
+- 测试使用独立数据库，未使用业务数据库、实际代理或真实 SMTP。新增测试容器及卷已精确清理；执行前后原有 **9 个容器、9 个卷**集合、元数据和状态一致。
+
+### v0.2.28 待实机确认项
+
+- 真实 Mihomo 监听器/控制器组名/业务端口绑定、原节点断链后的 fallback 接管、真实 SMTP 告警与恢复/失败收件人重试、重启及多 Pod 行为，仍需按部署文档在隔离运行环境验收。
+- 真实管理页面中的已知 Request ID、图表与错误明细、刷新后的列设置、快速连续筛选/接口故障，以及多账号追加/替换/同步草稿操作，仍需浏览器验收。在途请求下的 SIGTERM 等待及容器终止宽限期配合仍待确认。
+- 保留上游明确的行为变化：自定义 Key 的非法/冲突错误统一为 `400 API_KEY_UNAVAILABLE`；WebSocket/HTTP bridge 缺失或过期的 `previous_response_id` 显式报错或以 1008 关闭；Chat Completions 转 Anthropic API Key 的 Claude 请求默认启用顶层自动缓存，可能改变缓存计费构成，可通过 `cache_control: false/null` 关闭。Ollama 新平台的保存期全局基础定价门禁与跨平台账号池也需结合部署配置验收。
+- 本轮基线、逐文件保留审计、冲突审查、测试命令/日志/汇总及隔离资源清理证据保存在 `.git/zcldev-upgrade-v0.2.28/`；本清单随 merge 提交维护。
 
 ## 以后升级可复用的提示词
 

@@ -1881,6 +1881,41 @@ func (s *AccountRepoSuite) TestBulkUpdate_ReplaceMappingsKeepsEachWhitelist() {
 	s.Require().Empty(got2.Credentials["model_mapping"])
 }
 
+func (s *AccountRepoSuite) TestBulkUpdate_OllamaBaseURLWithModelMappingModes() {
+	for _, mode := range []string{"append", "replace_mappings"} {
+		account := mustCreateAccount(s.T(), s.client, &service.Account{
+			Name: "ollama-base-" + mode, Platform: service.PlatformOllamaCloud,
+			Credentials: map[string]any{
+				"api_key": "kept", "base_url": "https://old.example.com/v1",
+				"api_base_urls": map[string]any{"chat_completions": "https://old.example.com/v1"},
+				"model_mapping": map[string]any{"gpt-oss:120b": "gpt-oss:120b", "old": "qwen3.5:397b"},
+			},
+		})
+		rows, err := s.repo.BulkUpdate(s.ctx, []int64{account.ID}, service.AccountBulkUpdate{
+			ModelMappingMode: mode,
+			Credentials: map[string]any{
+				"base_url":      " https://relay.example.com/v1 ",
+				"model_mapping": map[string]any{"new": "gpt-oss:120b"},
+			},
+		})
+		s.Require().NoError(err, mode)
+		s.Require().Equal(int64(1), rows, mode)
+		got, err := s.repo.GetByID(s.ctx, account.ID)
+		s.Require().NoError(err)
+		s.Require().Equal("kept", got.Credentials["api_key"])
+		s.Require().Equal(map[string]any{
+			"chat_completions": "https://relay.example.com/v1",
+			"responses":        "https://relay.example.com/v1",
+			"anthropic":        "https://relay.example.com",
+		}, got.Credentials["api_base_urls"], mode)
+		wantMapping := map[string]any{"gpt-oss:120b": "gpt-oss:120b", "new": "gpt-oss:120b"}
+		if mode == "append" {
+			wantMapping["old"] = "qwen3.5:397b"
+		}
+		s.Require().Equal(wantMapping, got.Credentials["model_mapping"], mode)
+	}
+}
+
 func (s *AccountRepoSuite) TestBulkUpdate_MergeExtra() {
 	a1 := mustCreateAccount(s.T(), s.client, &service.Account{
 		Name:  "bulk-extra",
