@@ -1,9 +1,9 @@
-import { defineComponent, h, type PropType } from "vue";
+import { defineComponent, h } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { AdminGroup, GroupOpenAIFastPolicy } from "@/types";
+import type { AdminGroup } from "@/types";
 import GroupsView from "@/views/admin/GroupsView.vue";
 
 const {
@@ -167,27 +167,6 @@ const ValidatingFieldStub = defineComponent({
   },
 });
 
-const SelectStub = defineComponent({
-  props: {
-    modelValue: { type: [String, Number, Boolean], default: "" },
-    options: {
-      type: Array as PropType<Array<{ value: string | number | boolean; label: string }>>,
-      default: () => [],
-    },
-  },
-  emits: ["update:modelValue", "change"],
-  setup(props, { emit }) {
-    return () => h("select", {
-      value: props.modelValue,
-      onChange: (event: Event) => {
-        const value = (event.target as HTMLSelectElement).value;
-        emit("update:modelValue", value);
-        emit("change", value);
-      },
-    }, props.options.map((option) => h("option", { value: String(option.value) }, option.label)));
-  },
-});
-
 const mountView = () =>
   mount(GroupsView, {
     global: {
@@ -200,7 +179,7 @@ const mountView = () =>
         BaseDialog: BaseDialogStub,
         ConfirmDialog: true,
         EmptyState: true,
-        Select: SelectStub,
+        Select: true,
         PlatformIcon: true,
         Icon: true,
         GroupCapacityBadge: true,
@@ -264,8 +243,6 @@ describe("GroupsView OpenAI forced service tier", () => {
     getUsageSummary.mockResolvedValue([]);
     getCapacitySummary.mockResolvedValue([]);
     getLiveCapability.mockResolvedValue({ supported: false });
-    listGroups.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 0 });
-    createGroup.mockResolvedValue({});
     updateGroup.mockResolvedValue({});
   });
 
@@ -274,100 +251,6 @@ describe("GroupsView OpenAI forced service tier", () => {
 
     expect(isOn(wrapper, "fast")).toBe(false);
     expect(isOn(wrapper, "ultrafast")).toBe(false);
-
-    wrapper.unmount();
-  });
-
-  it("treats a missing policy from an older server as allow", async () => {
-    const wrapper = await openEditDialog(sourceGroup);
-
-    expect((wrapper.get('[data-testid="edit-openai-fast-policy"]').element as HTMLSelectElement).value).toBe("allow");
-    expect(toggle(wrapper, "fast").attributes("disabled")).toBeUndefined();
-    expect(await submit(wrapper)).toMatchObject({ openai_fast_policy: "allow" });
-
-    wrapper.unmount();
-  });
-
-  it.each<GroupOpenAIFastPolicy>(["allow", "downgrade", "deny"])("loads and saves the stored %s policy", async (policy) => {
-    const wrapper = await openEditDialog({ ...sourceGroup, openai_fast_policy: policy });
-
-    expect((wrapper.get('[data-testid="edit-openai-fast-policy"]').element as HTMLSelectElement).value).toBe(policy);
-    expect(await submit(wrapper)).toMatchObject({ openai_fast_policy: policy });
-
-    wrapper.unmount();
-  });
-
-  it.each<GroupOpenAIFastPolicy>(["downgrade", "deny"])("%s disables forced acceleration while retaining the saved flags", async (policy) => {
-    const wrapper = await openEditDialog({
-      ...sourceGroup,
-      force_openai_fast: true,
-      force_openai_ultrafast: true,
-    });
-
-    await wrapper.get('[data-testid="edit-openai-fast-policy"]').setValue(policy);
-    for (const name of ["fast", "ultrafast"] as const) {
-      expect(toggle(wrapper, name).attributes("disabled")).toBeDefined();
-      await toggle(wrapper, name).trigger("click");
-      expect(isOn(wrapper, name)).toBe(true);
-    }
-    expect(wrapper.find('[data-testid="edit-openai-fast-restricted-hint"]').exists()).toBe(true);
-    expect(await submit(wrapper)).toMatchObject({
-      openai_fast_policy: policy,
-      force_openai_fast: true,
-      force_openai_ultrafast: true,
-    });
-
-    wrapper.unmount();
-  });
-
-  it("restores the forced acceleration switches when Fast is allowed again", async () => {
-    const wrapper = await openEditDialog({
-      ...sourceGroup,
-      openai_fast_policy: "deny",
-      force_openai_fast: true,
-    });
-
-    await wrapper.get('[data-testid="edit-openai-fast-policy"]').setValue("allow");
-    expect(toggle(wrapper, "fast").attributes("disabled")).toBeUndefined();
-    expect(wrapper.find('[data-testid="edit-openai-fast-restricted-hint"]').exists()).toBe(false);
-    await toggle(wrapper, "fast").trigger("click");
-    expect(await submit(wrapper)).toMatchObject({ openai_fast_policy: "allow", force_openai_fast: false });
-
-    wrapper.unmount();
-  });
-
-  it.each<GroupOpenAIFastPolicy>(["allow", "downgrade", "deny"])("creates an OpenAI group with the %s policy", async (policy) => {
-    const wrapper = mountView();
-    await flushPromises();
-    await wrapper.get('[data-tour="groups-create-btn"]').trigger("click");
-    await wrapper.get('[data-tour="group-form-name"]').setValue("OpenAI policy");
-    await wrapper.get('[data-tour="group-form-platform"]').setValue("openai");
-    expect((wrapper.get('[data-testid="create-openai-fast-policy"]').element as HTMLSelectElement).value).toBe("allow");
-    await wrapper.get('[data-testid="create-openai-fast-policy"]').setValue(policy);
-
-    for (const tier of ["fast", "ultrafast"]) {
-      expect(wrapper.get(`[data-testid="create-force-openai-${tier}"]`).attributes("disabled") !== undefined).toBe(policy !== "allow");
-    }
-    await wrapper.get("#create-group-form").trigger("submit");
-    await flushPromises();
-    expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({
-      name: "OpenAI policy",
-      platform: "openai",
-      openai_fast_policy: policy,
-    }));
-
-    wrapper.unmount();
-  });
-
-  it("loads and saves a composite group's Fast restriction", async () => {
-    const wrapper = await openEditDialog({
-      ...sourceGroup,
-      platform: "composite",
-      openai_fast_policy: "deny",
-    });
-
-    expect(toggle(wrapper, "fast").attributes("disabled")).toBeDefined();
-    expect(await submit(wrapper)).toMatchObject({ platform: "composite", openai_fast_policy: "deny" });
 
     wrapper.unmount();
   });

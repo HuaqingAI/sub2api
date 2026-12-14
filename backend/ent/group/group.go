@@ -128,8 +128,6 @@ const (
 	FieldForceOpenaiUltrafast = "force_openai_ultrafast"
 	// FieldFreeOpenaiFast holds the string denoting the free_openai_fast field in the database.
 	FieldFreeOpenaiFast = "free_openai_fast"
-	// FieldOpenaiFastPolicy holds the string denoting the openai_fast_policy field in the database.
-	FieldOpenaiFastPolicy = "openai_fast_policy"
 	// FieldRequireOauthOnly holds the string denoting the require_oauth_only field in the database.
 	FieldRequireOauthOnly = "require_oauth_only"
 	// FieldRequirePrivacySet holds the string denoting the require_privacy_set field in the database.
@@ -287,7 +285,6 @@ var Columns = []string{
 	FieldForceOpenaiFast,
 	FieldForceOpenaiUltrafast,
 	FieldFreeOpenaiFast,
-	FieldOpenaiFastPolicy,
 	FieldRequireOauthOnly,
 	FieldRequirePrivacySet,
 	FieldDefaultMappedModel,
@@ -420,10 +417,6 @@ var (
 	DefaultForceOpenaiUltrafast bool
 	// DefaultFreeOpenaiFast holds the default value on creation for the "free_openai_fast" field.
 	DefaultFreeOpenaiFast bool
-	// DefaultOpenaiFastPolicy holds the default value on creation for the "openai_fast_policy" field.
-	DefaultOpenaiFastPolicy string
-	// OpenaiFastPolicyValidator is a validator for the "openai_fast_policy" field. It is called by the builders before save.
-	OpenaiFastPolicyValidator func(string) error
 	// DefaultRequireOauthOnly holds the default value on creation for the "require_oauth_only" field.
 	DefaultRequireOauthOnly bool
 	// DefaultRequirePrivacySet holds the default value on creation for the "require_privacy_set" field.
@@ -719,11 +712,6 @@ func ByForceOpenaiUltrafast(opts ...sql.OrderTermOption) OrderOption {
 // ByFreeOpenaiFast orders the results by the free_openai_fast field.
 func ByFreeOpenaiFast(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldFreeOpenaiFast, opts...).ToFunc()
-}
-
-// ByOpenaiFastPolicy orders the results by the openai_fast_policy field.
-func ByOpenaiFastPolicy(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldOpenaiFastPolicy, opts...).ToFunc()
 }
 
 // ByRequireOauthOnly orders the results by the require_oauth_only field.

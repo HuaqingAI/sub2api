@@ -102,12 +102,11 @@ type Group struct {
 	// OpenAI Messages 调度配置（仅 openai 平台使用）
 	AllowMessagesDispatch       bool
 	AllowLive                   bool
-	ForceOpenAIFast             bool   // 强制 OpenAI 网关请求使用 service_tier=priority
-	ForceOpenAIUltrafast        bool   // 对支持 Ultrafast 的模型强制 service_tier=ultrafast，优先于 ForceOpenAIFast
-	OpenAIFastPolicy            string // allow / downgrade / deny；分组限制优先于强制加速及全局升级
-	FreeOpenAIFast              bool   // OpenAI Fast 请求按 Standard 价格向用户计费
-	RequireOAuthOnly            bool   // 仅允许非 apikey 类型账号关联（OpenAI/Antigravity/Anthropic/Gemini）
-	RequirePrivacySet           bool   // 调度时仅允许 privacy 已成功设置的账号（OpenAI/Antigravity/Anthropic/Gemini）
+	ForceOpenAIFast             bool // 强制 OpenAI 网关请求使用 service_tier=priority
+	ForceOpenAIUltrafast        bool // 对支持 Ultrafast 的模型强制 service_tier=ultrafast，优先于 ForceOpenAIFast
+	FreeOpenAIFast              bool // OpenAI Fast 请求按 Standard 价格向用户计费
+	RequireOAuthOnly            bool // 仅允许非 apikey 类型账号关联（OpenAI/Antigravity/Anthropic/Gemini）
+	RequirePrivacySet           bool // 调度时仅允许 privacy 已成功设置的账号（OpenAI/Antigravity/Anthropic/Gemini）
 	DefaultMappedModel          string
 	MessagesDispatchModelConfig OpenAIMessagesDispatchModelConfig
 	ModelAllowlist              GroupModelAllowlist

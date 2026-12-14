@@ -60,28 +60,3 @@ func TestAPIKeyAuthSnapshotGroupForceOpenAIUltrafastRoundtrip(t *testing.T) {
 	require.True(t, materialized.Group.ForceOpenAIUltrafast)
 	require.False(t, materialized.Group.ForceOpenAIFast)
 }
-
-func TestAPIKeyAuthSnapshotGroupOpenAIFastPolicyRoundtrip(t *testing.T) {
-	for _, policy := range []string{"", GroupOpenAIFastPolicyAllow, GroupOpenAIFastPolicyDowngrade, GroupOpenAIFastPolicyDeny} {
-		t.Run(policy, func(t *testing.T) {
-			groupID := int64(52)
-			apiKey := &APIKey{ID: 84, UserID: 40, GroupID: &groupID, Key: "sk-policy", Status: StatusActive,
-				User:  &User{ID: 40, Status: StatusActive},
-				Group: &Group{ID: groupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, OpenAIFastPolicy: policy},
-			}
-			svc := &APIKeyService{}
-			payload, err := json.Marshal(&APIKeyAuthCacheEntry{Snapshot: svc.snapshotFromAPIKey(context.Background(), apiKey)})
-			require.NoError(t, err)
-			var entry APIKeyAuthCacheEntry
-			require.NoError(t, json.Unmarshal(payload, &entry))
-			materialized, used, err := svc.applyAuthCacheEntry(apiKey.Key, &entry)
-			require.NoError(t, err)
-			require.True(t, used)
-			require.Equal(t, NormalizeGroupOpenAIFastPolicy(policy), materialized.Group.OpenAIFastPolicy)
-			entry.Snapshot.Version--
-			_, used, err = svc.applyAuthCacheEntry(apiKey.Key, &entry)
-			require.NoError(t, err)
-			require.False(t, used, "snapshots from before the access policy must be reloaded")
-		})
-	}
-}

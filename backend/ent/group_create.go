@@ -766,20 +766,6 @@ func (_c *GroupCreate) SetNillableFreeOpenaiFast(v *bool) *GroupCreate {
 	return _c
 }
 
-// SetOpenaiFastPolicy sets the "openai_fast_policy" field.
-func (_c *GroupCreate) SetOpenaiFastPolicy(v string) *GroupCreate {
-	_c.mutation.SetOpenaiFastPolicy(v)
-	return _c
-}
-
-// SetNillableOpenaiFastPolicy sets the "openai_fast_policy" field if the given value is not nil.
-func (_c *GroupCreate) SetNillableOpenaiFastPolicy(v *string) *GroupCreate {
-	if v != nil {
-		_c.SetOpenaiFastPolicy(*v)
-	}
-	return _c
-}
-
 // SetRequireOauthOnly sets the "require_oauth_only" field.
 func (_c *GroupCreate) SetRequireOauthOnly(v bool) *GroupCreate {
 	_c.mutation.SetRequireOauthOnly(v)
@@ -1219,10 +1205,6 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultFreeOpenaiFast
 		_c.mutation.SetFreeOpenaiFast(v)
 	}
-	if _, ok := _c.mutation.OpenaiFastPolicy(); !ok {
-		v := group.DefaultOpenaiFastPolicy
-		_c.mutation.SetOpenaiFastPolicy(v)
-	}
 	if _, ok := _c.mutation.RequireOauthOnly(); !ok {
 		v := group.DefaultRequireOauthOnly
 		_c.mutation.SetRequireOauthOnly(v)
@@ -1436,14 +1418,6 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.FreeOpenaiFast(); !ok {
 		return &ValidationError{Name: "free_openai_fast", err: errors.New(`ent: missing required field "Group.free_openai_fast"`)}
-	}
-	if _, ok := _c.mutation.OpenaiFastPolicy(); !ok {
-		return &ValidationError{Name: "openai_fast_policy", err: errors.New(`ent: missing required field "Group.openai_fast_policy"`)}
-	}
-	if v, ok := _c.mutation.OpenaiFastPolicy(); ok {
-		if err := group.OpenaiFastPolicyValidator(v); err != nil {
-			return &ValidationError{Name: "openai_fast_policy", err: fmt.Errorf(`ent: validator failed for field "Group.openai_fast_policy": %w`, err)}
-		}
 	}
 	if _, ok := _c.mutation.RequireOauthOnly(); !ok {
 		return &ValidationError{Name: "require_oauth_only", err: errors.New(`ent: missing required field "Group.require_oauth_only"`)}
@@ -1749,10 +1723,6 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.FreeOpenaiFast(); ok {
 		_spec.SetField(group.FieldFreeOpenaiFast, field.TypeBool, value)
 		_node.FreeOpenaiFast = value
-	}
-	if value, ok := _c.mutation.OpenaiFastPolicy(); ok {
-		_spec.SetField(group.FieldOpenaiFastPolicy, field.TypeString, value)
-		_node.OpenaiFastPolicy = value
 	}
 	if value, ok := _c.mutation.RequireOauthOnly(); ok {
 		_spec.SetField(group.FieldRequireOauthOnly, field.TypeBool, value)
@@ -2877,18 +2847,6 @@ func (u *GroupUpsert) SetFreeOpenaiFast(v bool) *GroupUpsert {
 // UpdateFreeOpenaiFast sets the "free_openai_fast" field to the value that was provided on create.
 func (u *GroupUpsert) UpdateFreeOpenaiFast() *GroupUpsert {
 	u.SetExcluded(group.FieldFreeOpenaiFast)
-	return u
-}
-
-// SetOpenaiFastPolicy sets the "openai_fast_policy" field.
-func (u *GroupUpsert) SetOpenaiFastPolicy(v string) *GroupUpsert {
-	u.Set(group.FieldOpenaiFastPolicy, v)
-	return u
-}
-
-// UpdateOpenaiFastPolicy sets the "openai_fast_policy" field to the value that was provided on create.
-func (u *GroupUpsert) UpdateOpenaiFastPolicy() *GroupUpsert {
-	u.SetExcluded(group.FieldOpenaiFastPolicy)
 	return u
 }
 
@@ -4182,20 +4140,6 @@ func (u *GroupUpsertOne) SetFreeOpenaiFast(v bool) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateFreeOpenaiFast() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateFreeOpenaiFast()
-	})
-}
-
-// SetOpenaiFastPolicy sets the "openai_fast_policy" field.
-func (u *GroupUpsertOne) SetOpenaiFastPolicy(v string) *GroupUpsertOne {
-	return u.Update(func(s *GroupUpsert) {
-		s.SetOpenaiFastPolicy(v)
-	})
-}
-
-// UpdateOpenaiFastPolicy sets the "openai_fast_policy" field to the value that was provided on create.
-func (u *GroupUpsertOne) UpdateOpenaiFastPolicy() *GroupUpsertOne {
-	return u.Update(func(s *GroupUpsert) {
-		s.UpdateOpenaiFastPolicy()
 	})
 }
 
@@ -5684,20 +5628,6 @@ func (u *GroupUpsertBulk) SetFreeOpenaiFast(v bool) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateFreeOpenaiFast() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateFreeOpenaiFast()
-	})
-}
-
-// SetOpenaiFastPolicy sets the "openai_fast_policy" field.
-func (u *GroupUpsertBulk) SetOpenaiFastPolicy(v string) *GroupUpsertBulk {
-	return u.Update(func(s *GroupUpsert) {
-		s.SetOpenaiFastPolicy(v)
-	})
-}
-
-// UpdateOpenaiFastPolicy sets the "openai_fast_policy" field to the value that was provided on create.
-func (u *GroupUpsertBulk) UpdateOpenaiFastPolicy() *GroupUpsertBulk {
-	return u.Update(func(s *GroupUpsert) {
-		s.UpdateOpenaiFastPolicy()
 	})
 }
 

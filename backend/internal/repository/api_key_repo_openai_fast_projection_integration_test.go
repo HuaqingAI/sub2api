@@ -17,7 +17,7 @@ func TestGetByKeyForAuthCarriesGroupForceOpenAIFast(t *testing.T) {
 	suffix := time.Now().UnixNano()
 	group := mustCreateGroup(t, integrationEntClient, &service.Group{
 		Name: fmt.Sprintf("fast-proj-group-%d", suffix), Platform: service.PlatformOpenAI,
-		RateMultiplier: 1, ForceOpenAIFast: true, FreeOpenAIFast: true, OpenAIFastPolicy: service.GroupOpenAIFastPolicyDeny,
+		RateMultiplier: 1, ForceOpenAIFast: true, FreeOpenAIFast: true,
 	})
 	user := mustCreateUser(t, integrationEntClient, &service.User{
 		Email: fmt.Sprintf("fast-proj-%d@example.com", suffix), Concurrency: 5,
@@ -43,7 +43,6 @@ func TestGetByKeyForAuthCarriesGroupForceOpenAIFast(t *testing.T) {
 	require.NotNil(t, got.Group)
 	require.True(t, got.Group.ForceOpenAIFast)
 	require.True(t, got.Group.FreeOpenAIFast)
-	require.Equal(t, service.GroupOpenAIFastPolicyDeny, got.Group.OpenAIFastPolicy)
 }
 
 func TestGetByKeyForAuthCarriesGroupForceOpenAIUltrafast(t *testing.T) {

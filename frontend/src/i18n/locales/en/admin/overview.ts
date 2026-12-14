@@ -1277,12 +1277,6 @@ export default {
       },
       openaiFast: {
         title: 'OpenAI Fast mode',
-        policy: 'Fast access policy',
-        policyAllow: 'Allow Fast (subject to global policy)',
-        policyDowngrade: 'Downgrade to Standard',
-        policyDeny: 'Reject Fast requests',
-        policyHint: 'Applies to OpenAI requests in this group. When a client requests Fast or Ultra Fast, downgrade uses the Standard tier; reject returns an error while allowing ordinary requests. Saved changes apply to new requests; existing WebSocket sessions must reconnect.',
-        restrictedHint: 'This policy takes precedence over group and global forced acceleration. The switches below are inactive; their saved values apply again when Fast is allowed.',
         force: 'Force Fast (priority)',
         hint: 'Forces service_tier=priority on OpenAI requests in this group. The global Fast/Flex policy can still filter or block it. New requests update immediately after saving; existing WebSocket sessions must reconnect.',
         forceUltrafast: 'Force Ultra Fast (ultrafast)',

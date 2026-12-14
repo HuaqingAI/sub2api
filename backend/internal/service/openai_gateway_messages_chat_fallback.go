@@ -3,19 +3,16 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/sjson"
 	"go.uber.org/zap"
 )
 
@@ -116,32 +113,10 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 	// Use the final outbound value for usage logs and billing.
 	reasoningEffort := extractOpenAIReasoningEffortFromBody(chatBody, upstreamModel, billingModel, originalModel)
 	reasoningEffort = ApplyThinkingEnabledFallback(reasoningEffort, chatBody, upstreamModel)
-	if openAIGroupFastPolicy(ctx, account) != GroupOpenAIFastPolicyAllow {
-		// The direct bridge normally drops service_tier. Preserve the client's
-		// acceleration intent for deny, and explicitly select Standard so an
-		// upstream project default cannot bypass the group's restriction.
-		rawTier := ""
-		if serviceTier != nil {
-			rawTier = *serviceTier
-		}
-		if containsBetaToken(c.GetHeader("anthropic-beta"), claude.BetaFastMode) {
-			rawTier = OpenAIFastTierPriority
-		}
-		tier, policyErr := s.resolveOpenAIRequestServiceTier(ctx, account, upstreamModel, rawTier)
-		if policyErr != nil {
-			var blocked *OpenAIFastBlockedError
-			if errors.As(policyErr, &blocked) {
-				MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
-				writeAnthropicError(c, http.StatusForbidden, "forbidden_error", blocked.Message)
-			}
-			return nil, policyErr
-		}
-		chatBody, err = sjson.SetBytes(chatBody, "service_tier", tier)
-		if err != nil {
-			return nil, fmt.Errorf("apply group fast policy to chat completions: %w", err)
-		}
-		serviceTier = extractOpenAIServiceTierFromBody(chatBody)
-	}
+	// Unlike forwardResponsesViaRawChatCompletions, applyOpenAIFastPolicyToBody
+	// is intentionally skipped: Anthropic Messages bodies carry no service_tier,
+	// so the converted Chat Completions body never contains one and the policy
+	// would always be a no-op on this path.
 
 	// Ollama Cloud → DeepSeek 出站（chatReq.Model 已是模型映射后的 upstreamModel）：
 	// 与 raw 路径同序——先归一化 request（历史 assistant 消息

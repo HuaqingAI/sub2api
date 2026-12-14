@@ -1275,12 +1275,6 @@ export default {
       },
       openaiFast: {
         title: 'OpenAI Fast 模式',
-        policy: 'Fast 使用策略',
-        policyAllow: '允许 Fast（遵循全局策略）',
-        policyDowngrade: '自动降级为普通档位',
-        policyDeny: '拒绝 Fast 请求',
-        policyHint: '仅作用于该分组的 OpenAI 请求。客户端请求 Fast 或 Ultra Fast 时，自动降级会改用普通档位；拒绝会返回错误，普通请求仍可使用。保存后新请求生效，已有 WebSocket 会话需重连。',
-        restrictedHint: '当前策略优先于分组和全局的强制加速设置。下方强制开关暂不生效，恢复允许后沿用原设置。',
         force: '强制使用 Fast（priority）',
         hint: '开启后，此分组的 OpenAI 请求会强制写入 service_tier=priority；全局 Fast/Flex 策略仍可过滤或拦截。保存后新请求立即生效，已建立的 WebSocket 会话需重连。',
         forceUltrafast: '强制使用 Ultra Fast（ultrafast）',

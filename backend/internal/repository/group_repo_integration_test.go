@@ -51,28 +51,6 @@ func TestGroupRepoSuite(t *testing.T) {
 	suite.Run(t, new(GroupRepoSuite))
 }
 
-func (s *GroupRepoSuite) TestOpenAIFastPolicyPersistence() {
-	group := &service.Group{
-		Name: "fast-policy", Platform: service.PlatformOpenAI, RateMultiplier: 1,
-		Status: service.StatusActive, SubscriptionType: service.SubscriptionTypeStandard,
-		OpenAIFastPolicy: service.GroupOpenAIFastPolicyDeny,
-	}
-	s.Require().NoError(s.repo.Create(s.ctx, group))
-	got, err := s.repo.GetByIDLite(s.ctx, group.ID)
-	s.Require().NoError(err)
-	s.Require().Equal(service.GroupOpenAIFastPolicyDeny, got.OpenAIFastPolicy)
-	group.OpenAIFastPolicy = service.GroupOpenAIFastPolicyDowngrade
-	s.Require().NoError(s.repo.Update(s.ctx, group))
-	got, err = s.repo.GetByID(s.ctx, group.ID)
-	s.Require().NoError(err)
-	s.Require().Equal(service.GroupOpenAIFastPolicyDowngrade, got.OpenAIFastPolicy)
-	group.OpenAIFastPolicy = ""
-	s.Require().NoError(s.repo.Update(s.ctx, group))
-	got, err = s.repo.GetByIDLite(s.ctx, group.ID)
-	s.Require().NoError(err)
-	s.Require().Equal(service.GroupOpenAIFastPolicyAllow, got.OpenAIFastPolicy)
-}
-
 func TestModerationConfigWriteRejectsGroupDeletedAfterValidation(t *testing.T) {
 	ctx := context.Background()
 	client := testEntClient(t)
