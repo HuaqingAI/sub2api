@@ -90,6 +90,7 @@
 - 自动测试：[`account_handler_mixed_channel_test.go`](../backend/internal/handler/admin/account_handler_mixed_channel_test.go) 的 `TestBulkUpdatePassesModelMappingMode`；[`account_repo_model_mapping_test.go`](../backend/internal/repository/account_repo_model_mapping_test.go) 的追加、无变化、其他字段更新、默认映射保护及保白名单替换测试。
 - service 测试需 `unit` tag：[`admin_service_bulk_update_test.go`](../backend/internal/service/admin_service_bulk_update_test.go) 的 `TestAdminServiceBulkUpdateAccountsModelMappingMode`、`TestAdminServiceBulkUpdateKeepsMappingStatsWhenGroupBindingFails`。
 - Ollama 交界回归：[`admin_account_mapping_pricing_test.go`](../backend/internal/service/admin_account_mapping_pricing_test.go) 的 `TestAdminBulkUpdateOllamaPricingUsesEffectiveModelMapping`；真实 PostgreSQL 的 `TestBulkUpdate_OllamaBaseURLWithModelMappingModes` 验证追加/替换别名与多协议地址同步共存。
+- OpenAI 交界回归：真实 PostgreSQL 的 `TestBulkUpdate_OpenAITierWithModelMappingModes` 验证追加、替换别名、清空别名与 `base_url`/计费档位设置共存；地址变更时清理未显式重传的设置，地址不变或显式传值时保留，并检查其他凭据、白名单、追加统计及无变化时的 outbox 行为。
 - 调度缓存兼容回归需 `unit` tag：[`scheduler_cache_write_unit_test.go`](../backend/internal/repository/scheduler_cache_write_unit_test.go) 的 `TestSchedulerCacheWriteAccountIDsMappingOnlyUpdateRefreshesRouting`，验证仅模型映射改变时，追加、替换别名和清空别名均刷新热快照与完整账号；相同映射重复写入不推进 revision。
 - 数据库集成测试需 `integration` tag：[`account_repo_integration_test.go`](../backend/internal/repository/account_repo_integration_test.go) 中 `TestAccountRepoSuite` 的 `TestBulkUpdate_AppendModelMappingPerAccount`、`TestBulkUpdate_ReplaceMappingsKeepsEachWhitelist`。
 - 前端测试：[`BulkEditAccountModal.spec.ts`](../frontend/src/components/account/__tests__/BulkEditAccountModal.spec.ts)、[`AccountsView.bulkEdit.spec.ts`](../frontend/src/views/admin/__tests__/AccountsView.bulkEdit.spec.ts)。
@@ -436,6 +437,50 @@
 - 真实管理页面中的已知 Request ID、图表与错误明细、刷新后的列设置、快速连续筛选/接口故障，以及多账号追加/替换/同步草稿操作，仍需浏览器验收。在途请求下的 SIGTERM 等待及容器终止宽限期配合仍待确认。
 - 保留上游明确的行为变化：自定义 Key 的非法/冲突错误统一为 `400 API_KEY_UNAVAILABLE`；WebSocket/HTTP bridge 缺失或过期的 `previous_response_id` 显式报错或以 1008 关闭；Chat Completions 转 Anthropic API Key 的 Claude 请求默认启用顶层自动缓存，可能改变缓存计费构成，可通过 `cache_control: false/null` 关闭。Ollama 新平台的保存期全局基础定价门禁与跨平台账号池也需结合部署配置验收。
 - 本轮基线、逐文件保留审计、冲突审查、测试命令/日志/汇总及隔离资源清理证据保存在 `.git/zcldev-upgrade-v0.2.28/`；本清单随 merge 提交维护。
+
+### v0.2.29 合并与定制核对（2026-12-14）
+
+- 目标仓库为 `https://github.com/Wei-Shaw/sub2api.git`；已核对远端 annotated tag `v0.2.29`：tag object 为 `741b541585a3a2f894c62f60d442323a41835584`，commit 为 `b0d97176144fddc6e860a011bb43e10397650165`。
+- 升级前 `zcldev` HEAD 为 `79099e2c0f6e2925649e38dfd1aa893d52416d1a`，工作区干净；备份分支为 `backup/zcldev-before-v0.2.29-20261214`。在原 `zcldev` 执行 `git merge --no-ff --no-commit v0.2.29` 后验证，以双亲 merge 提交完成。
+- 本次没有文本冲突。自动合并后，对升级前相对 `v0.2.28` 的全部 **113 个本地差异文件**逐一核对：104 个 blob 不变；113 个文件相对新上游的定制增删内容均与基线一致。后端 72 个、前端 38 个及其余 3 个文件全部覆盖；最终仅额外增加下述数据库交界回归与本文记录，没有改写定制生产逻辑。五项定制均保留原实现，本次没有需要用上游等效功能替换的项目。
+
+| 定制项 | 核对与验证结果 |
+|---|---|
+| C01：Request ID | 保留输入 trim、用量与两个错误入口全链路透传、SQL 精确匹配、独立列/默认布局/持久化及 C04 联动；区分 upstream_request_id。相关生产文件与基线相同；后端 unit 和 C01/C04 共 26 项前端回归通过。 |
+| C02：关闭等待时间 | main.go 与解析测试不变；保留 Go duration/空白处理、默认 5 秒、非法或非正值回退及日志。静态确认 timeout 实际接入 Shutdown context；解析回归通过。真实在途请求及终止宽限期待部署验收。 |
+| C03：批量模型映射 | 保留三种模式、源通配符/identity 校验、默认映射保护、逐账号锁/JSONB/no-op/outbox、逐账号结果与统计、后续绑定失败时保留统计、替换确认、同步草稿及结果页。Ollama 有效映射定价、多协议地址同步和 scheduler 热快照/revision 回归通过；128 项前端回归、原三项 PostgreSQL 映射用例和新增 9 个 OpenAI 交界场景通过。 |
+| C04：账号报错统计 | 保留管理员权限/Ops 开关、与错误列表共用筛选/SQL/分类、COUNT(*)、非空账号、客户端可见口径/已恢复尝试排除/cyber_policy 特例、排序/名称回退、图表联动/防旧响应/失败清空。相关生产文件与基线相同；后端 unit 与前端回归通过。 |
+| C05：Mihomo 与邮件 | 原节点/业务入口/出口三列、原节点 IP/位置、1 小时有效期、独立 HEAD/204/TLS 探测、任意节点配置/回填、缓存版本保护、导入导出、业务代理绑定、任务/收件人重试/手动周期隔离/五分钟预算/会话锁等实现均与基线相同。39 项前端回归、常规后端回归及四项真实 PostgreSQL 测试通过。 |
+
+### v0.2.29 自动合并交界与兼容性处理
+
+- `account_handler.go`/`admin_account.go`/`account_repo.go` 自动吸收上游 OpenAI 计费档位选项的校验及地址变更清理；本地 `model_mapping_mode`、模型映射 JSONB 表达式、统计及其他凭据仍完整保留。剥离 model_mapping 后保留 base_url 的 SQL 参数；只更新映射时不会触发新增的 Extra 清理。
+- 新增 `TestBulkUpdate_OpenAITierWithModelMappingModes`：追加/替换别名/清空别名，与地址变更/地址不变/显式传计费设置交叉组成 9 个真实 PostgreSQL 场景。检查最终映射、白名单、冲突不覆盖、其他 credentials/Extra、计费设置清理或保留、outbox；每个追加场景再次执行纯映射 no-op，确认 updated_at 和 outbox 不变。全部通过，无需额外修改生产代码。
+- 前端自动合并增加 OpenAI API Key 的计费档位开关，与批量映射及草稿逻辑共存；38 个本地前端差异文件的定制增删内容全部保留。共享 types 及 scheduler Extra 白名单只增加上游字段。
+- Ent schema/生成代码、Wire provider/cleanup、本地 Mihomo 文档及配置、导入导出和全部迁移不变；Wire diff 为空。本地 `251_proxy_test_tasks.sql` 文件名及 blob `9987901834e1c5e84871db0392e47cb6c75d9325` 保持，真实 PostgreSQL harness 完成全量迁移初始化、重入及并发锁回归。未升级实际业务数据库。
+- Go 要求随上游升至 **1.27.5**，相关 golang.org/x 依赖、Docker/CI 同步；本地 go.sum 校验项保留。前端 package.json/pnpm-lock.yaml 与基线相同。VERSION 为 **0.2.29**，无需额外修正。
+
+### v0.2.29 验证范围
+
+- 前端 **44 个不同文件、898 PASS、0 FAIL、0 SKIP**：本地定制 10 文件/193 项（C01/C04 26、C03 128、C05 39），根 Makefile critical 31/651，额外上游交点及本地 usage fixture 3/54。lint:check、typecheck、生产 build（含 i18n）通过，构建产物用于后端 embed。
+- Go 1.27.5 Windows 完整 unit：**61 个测试包通过，含子项 32896 PASS、0 FAIL、46 SKIP**；另 50 个包无测试文件。命令为 `go test -json -p 4 -tags=unit -skip '^(TestCgroupMemoryLimit|TestPgDumperHoldsMigrationLockThroughReaderClose|TestPgDumperReleasesMigrationLockWhenProcessFails|TestPgDumperReportsUnlockFailureAndDiscardsConnection)$' ./...`。四项平台排除由 Linux 补验；46 个条件跳过原因见 backend-unit-summary.json，外部凭据/服务用例未计入通过，C05 四项数据库测试另行实际执行。
+- 独立 PostgreSQL 18.1 / Redis 8.4.8 的原版 repository integration harness：**25 PASS、0 FAIL、0 SKIP**，覆盖原 C03 三项映射测试、新 OpenAI 9 场景、sticky CAS、账号上游错误计数、迁移重入/并发锁及上游 probe key 持久化交点；未运行完整 `-tags=integration ./...`。
+- Linux repository unit 明确排除下述一个既有不稳定用例后：**741 个顶层测试，含子项 1317 PASS、0 FAIL、0 SKIP**；四项 C05 PostgreSQL 测试全部实际执行通过，覆盖代理元数据往返、任务迁移/CRUD/手动周期隔离、启用任务并发唯一性、配置编辑与执行串行及取消释放锁。Linux sysutil **12 PASS、0 FAIL、0 SKIP**。
+- Windows/amd64 与 Linux/amd64 的 `CGO_ENABLED=0 go build -tags embed -trimpath` 通过，两平台实际执行 `-version` 均显示 **0.2.29**；源码版本解析、golangci-lint v2.14.0（**0 issues**）、Wire diff 和 git diff --check 通过。
+- 五个部署 shell 检查、Apple 部署/发布镜像脚本语法及发布工具 Python **12 项测试**通过。使用隔离 LF 副本，未改写实际部署配置换行；依赖 macOS 的 Apple container 行为测试未运行。
+- 测试只使用隔离数据库。新增测试容器及卷均精确清理；执行前后原有 **9 个容器、9 个卷**集合、容器名称/镜像/最终状态一致。期间一个既有容器的启动/结束时间发生变化，清理证据如实记录；本轮未对该容器执行变更。
+
+### v0.2.29 Linux 续租测试补验记录
+
+- Linux 完整 repository unit 两轮均只有 `TestInflightReservation_RenewalKeepsStreamingReservationAlive` 失败，其余测试通过；该用例使用 1 秒 TTL、真实 ticker 和 2.5 秒 sleep。新版本定向 20 次为 **13 PASS、7 FAIL**；精确升级前源码 `79099e2c0` 配原 Go 1.27.4 的对照 10 次为 **5 PASS、5 FAIL**。测试及相应生产代码均未被本次升级修改，Windows 本轮该用例通过。
+- 因升级前已能复现，保留原代码，将此项记为当前 WSL 环境中的既有时序不稳定问题。最终 Linux 补验使用 `-test.skip '^TestInflightReservation_RenewalKeepsStreamingReservationAlive$'`；这一个显式排除不计为通过。原失败日志、定向及基准对照均保留，未以重跑成功覆盖失败证据；仍需在独立 Linux/Redis 和稳定时钟环境复核，不能将本轮结果视为该续租行为的完整运行保证。
+
+### v0.2.29 待实机确认项
+
+- 真实 Mihomo 监听器/控制器组名/业务端口绑定、原节点断链后的 fallback、SMTP 告警/恢复/失败收件人重试、重启及多 Pod 行为，仍需按部署文档在隔离运行环境验收；本轮未连接实际代理或发送真实邮件。
+- 真实管理页面中的已知 Request ID 查询与刷新后的列设置、图表和错误明细核对、快速筛选/接口故障、多账号追加/替换/同步草稿操作，以及在途请求下 SIGTERM 与容器终止宽限期，仍待浏览器及部署环境验收。
+- 上游兼容性变化需按部署策略确认：忽略 `service_tier=default` 降档仅供自定义 HTTP(S) 地址的 OpenAI API Key 账号显式启用，影响 Fast/Ultrafast 计费；修改 base_url 且未显式重传时清理该设置。自动重置新增 5h/7d 独立禁用开关，旧账号默认仍保留两个窗口，启用自动重置时不能同时禁用。GPT-6.3/Astra 新增模型/音频能力/价卡，持久推理在实际模型映射后接受分组 ceiling 的 downgrade/deny 约束，非 none 推理请求清理不支持的采样参数；实际模型权限、中转能力和计费配置需结合部署验收。
+- 本轮基线、逐文件补丁保留证据、审计报告、测试命令/日志/汇总及隔离资源清理证据保存在 `.git/zcldev-upgrade-v0.2.29/`；本文随 merge 提交维护。
 
 ## 以后升级可复用的提示词
 

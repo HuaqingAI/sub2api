@@ -1916,6 +1916,85 @@ func (s *AccountRepoSuite) TestBulkUpdate_OllamaBaseURLWithModelMappingModes() {
 	}
 }
 
+func (s *AccountRepoSuite) TestBulkUpdate_OpenAITierWithModelMappingModes() {
+	for _, operation := range []string{"append", "replace_mappings", "clear_aliases"} {
+		for _, endpointChange := range []string{"changed", "unchanged", "explicit_tier"} {
+			s.Run(operation+"/"+endpointChange, func() {
+				account := mustCreateAccount(s.T(), s.client, &service.Account{
+					Name:     "openai-tier-" + operation + "-" + endpointChange,
+					Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
+					Credentials: map[string]any{
+						"api_key": "kept", "base_url": "https://old.example.com/v1",
+						"model_mapping": map[string]any{"whitelist": "whitelist", "old-alias": "old-target"},
+					},
+					Extra: map[string]any{service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey: true, "kept": "extra"},
+				})
+				_, err := s.repo.sql.ExecContext(s.ctx, "TRUNCATE scheduler_outbox")
+				s.Require().NoError(err)
+
+				baseURL := "https://new.example.com/v1"
+				if endpointChange == "unchanged" {
+					baseURL = "https://old.example.com/v1"
+				}
+				mapping := map[string]any{"new-alias": "new-target"}
+				wantMapping := map[string]any{"whitelist": "whitelist", "new-alias": "new-target"}
+				mode := operation
+				switch operation {
+				case "append":
+					mapping["old-alias"] = "ignored-conflict"
+					wantMapping["old-alias"] = "old-target"
+				case "clear_aliases":
+					mode = "replace_mappings"
+					mapping = map[string]any{}
+					wantMapping = map[string]any{"whitelist": "whitelist"}
+				}
+				updates := service.AccountBulkUpdate{
+					ModelMappingMode: mode,
+					Credentials:      map[string]any{"base_url": baseURL, "model_mapping": mapping},
+					MappingStats:     make(map[int64]service.ModelMappingAppendStats),
+				}
+				if endpointChange == "explicit_tier" {
+					updates.Extra = map[string]any{service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey: true}
+				}
+				rows, err := s.repo.BulkUpdate(s.ctx, []int64{account.ID}, updates)
+				s.Require().NoError(err)
+				s.Require().Equal(int64(1), rows)
+				got, err := s.repo.GetByID(s.ctx, account.ID)
+				s.Require().NoError(err)
+				s.Require().Equal(baseURL, got.Credentials["base_url"])
+				s.Require().Equal("kept", got.Credentials["api_key"])
+				s.Require().Equal(wantMapping, got.Credentials["model_mapping"])
+				s.Require().Equal("extra", got.Extra["kept"])
+				if endpointChange == "changed" {
+					s.Require().NotContains(got.Extra, service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey)
+				} else {
+					s.Require().Equal(true, got.Extra[service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey])
+				}
+				if operation == "append" {
+					s.Require().Equal(1, updates.MappingStats[account.ID].Added)
+					s.Require().Equal([]string{"old-alias"}, updates.MappingStats[account.ID].Conflicts)
+					updatedAt := got.UpdatedAt
+					delete(updates.Credentials, "base_url")
+					updates.Extra = nil
+					rows, err = s.repo.BulkUpdate(s.ctx, []int64{account.ID}, updates)
+					s.Require().NoError(err)
+					s.Require().Zero(rows)
+					s.Require().True(updates.MappingStats[account.ID].NoChanges)
+					afterNoOp, err := s.repo.GetByID(s.ctx, account.ID)
+					s.Require().NoError(err)
+					s.Require().Equal(updatedAt, afterNoOp.UpdatedAt)
+					s.Require().Equal(got.Credentials, afterNoOp.Credentials)
+					s.Require().Equal(got.Extra, afterNoOp.Extra)
+				}
+				var eventCount int
+				err = scanSingleRow(s.ctx, s.repo.sql, "SELECT COUNT(*) FROM scheduler_outbox", nil, &eventCount)
+				s.Require().NoError(err)
+				s.Require().Equal(1, eventCount)
+			})
+		}
+	}
+}
+
 func (s *AccountRepoSuite) TestBulkUpdate_MergeExtra() {
 	a1 := mustCreateAccount(s.T(), s.client, &service.Account{
 		Name:  "bulk-extra",
