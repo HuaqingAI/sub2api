@@ -4,7 +4,7 @@
 
 - 首次整理日期：2026-11-17。
 - 初始核对基准：`zcldev` 的 `194516c655ff0a673ec1996f673078715cc1bed3`，已合并上游 `v0.2.21`；后续升级结果见下方升级验证记录。
-- 本文覆盖下表七个提交，归为五项功能；其他本地差异仍需对照升级前分支检查。
+- 本文初始登记 C01～C05 五项功能，后续新增 C06；来源提交见下表。其他本地差异仍需对照升级前分支检查。
 - SHA 用于追溯来源。升级验收以升级前的有效行为、本文约定及后续修订为准；保留提交历史本身不能证明功能正常。
 
 ## 提交与功能对应
@@ -18,8 +18,9 @@
 | C05：Mihomo 检测与邮件 | `737447039a7a56edfd0ff6a1e730825d31541ff7` | 原节点与业务入口独立检测、出口展示、任务及邮件 |
 | C05：配置与展示完善 | `6899dd1a873500dfdcbe926b6afd6ce2b0e01da1` | 支持任意节点配置、配置回填和相关校验 |
 | C05：有效期与地理位置完善 | `194516c655ff0a673ec1996f673078715cc1bed3` | 有效期调整为 1 小时，地理位置取自原节点 |
+| C06：分组 OpenAI Fast 使用策略 | `ffe453a37fb14a52cf1b48eb980c815b5ef3a2cd` | 按分组允许、自动降级或拒绝 Fast / Ultra Fast，覆盖 HTTP 与 WebSocket |
 
-`9c6e71f3d` 虽然标题为“升级sub2api 0.2.17”，实际主要新增 C04；完整上游版本合并在它之前的 merge 提交 `17591e49e` 中。上述七个提交不是连续的纯定制区间，单独摘取它们不会自动带入中间的上游升级和合并适配。
+`9c6e71f3d` 虽然标题为“升级sub2api 0.2.17”，实际主要新增 C04；完整上游版本合并在它之前的 merge 提交 `17591e49e` 中。C01～C05 的七个来源提交不是连续的纯定制区间，单独摘取它们不会自动带入中间的上游升级和合并适配。
 
 ## 升级原则
 
@@ -157,6 +158,43 @@
 - PostgreSQL 测试：[`proxy_test_task_postgres_test.go`](../backend/internal/repository/proxy_test_task_postgres_test.go) 使用 `PROXY_TASK_TEST_DSN`；代理元数据往返测试使用 `SCOPED_ADMIN_TEST_DSN`。两者均需独立测试库，未配置时会跳过。
 - 前端测试：[`ProxyHealthCell.spec.ts`](../frontend/src/components/admin/proxy/__tests__/ProxyHealthCell.spec.ts)、[`ProxyNodeTestConfig.spec.ts`](../frontend/src/components/admin/proxy/__tests__/ProxyNodeTestConfig.spec.ts)、[`ProxyTestTasksPanel.spec.ts`](../frontend/src/components/admin/proxy/__tests__/ProxyTestTasksPanel.spec.ts)、[`ProxiesView.monitoring.spec.ts`](../frontend/src/views/admin/__tests__/ProxiesView.monitoring.spec.ts)。
 - 人工验收：按部署文档在隔离环境验证原节点实际链路故障、备用接管、控制器异常、定时告警与恢复、失败收件人重试、自定义节点增改、重启和配置变更、原节点地理位置来源及 1 小时有效期。
+
+## C06：分组 OpenAI Fast 使用策略
+
+2026-12-14 新增，来源提交为 `ffe453a37fb14a52cf1b48eb980c815b5ef3a2cd`。完整配置与管理 API 约定见 [`OPENAI_GROUP_FAST_POLICY.md`](OPENAI_GROUP_FAST_POLICY.md)。
+
+### 必须保留
+
+- 创建或编辑 OpenAI / Composite 分组时提供“Fast 使用策略”，管理字段为 `openai_fast_policy`，支持下表三种模式。限制绑定 API Key 所属分组，同一用户使用其他分组不受该分组设置影响；Composite 分组仅实际转发到 OpenAI 账号的请求受限制，其他平台不受影响。
+
+| API 值 | 界面选项 | 行为 |
+|---|---|---|
+| `allow` | 允许 Fast（遵循全局策略） | 默认值，保持客户端档位、分组强制加速及全局策略的原有行为，不自动强制 Fast。 |
+| `downgrade` | 自动降级为普通档位 | 客户端 `fast` / `priority` / `ultrafast` 请求明确改为 `service_tier=default` 后继续转发。 |
+| `deny` | 拒绝 Fast 请求 | 拒绝客户端明确指定 `fast` / `priority` / `ultrafast` 的请求，普通请求仍可使用。 |
+
+- 两种限制模式均优先于分组强制 Fast / Ultra Fast、全局及用户专属的强制 priority；省略档位或 `auto` 时明确发送 `default`，避免上游默认设置重新加速，`flex` / `scale` 保留。全局其他过滤和拒绝规则仍生效，过滤后保持明确的 `default`。
+- 限制模式下界面禁用两个强制加速开关，但保留原值，恢复允许后沿用；免费 Fast 仅控制计费，不能绕过限制。保留客户端 `fast` 别名、大小写及首尾空白归一化。
+- 覆盖 Responses、compact、Chat Completions、Messages 兼容转换、Messages 直转 Chat Completions、自动透传，以及 WebSocket `response.create` 首帧和后续帧。Messages 的 Fast beta 标记也受限制；降级后的计费上下文与实际出站档位一致。
+- 拒绝请求不得发送至上游。Responses / Chat 保持 HTTP 403 `permission_error`，Messages 保持 403 `forbidden_error`，WebSocket 返回 `policy_violation`；已提交 SSE 响应头时使用原有失败事件。网关重复请求字段校验继续拒绝多个或大小写冲突的 `service_tier`，避免解析差异绕过策略。
+- 新建及已有分组默认 `allow`；旧客户端省略字段时创建默认允许、部分更新保留现值，空字符串恢复允许，显式非法值返回 400。复制分组保留策略；非 OpenAI / Composite 分组规范化为允许。该字段仅在管理员分组 DTO 暴露。
+- 保留 [`253_group_openai_fast_policy.sql`](../backend/migrations/253_group_openai_fast_policy.sql) 的列默认值、枚举 CHECK 及鉴权缓存耐久失效触发器；创建、更新、复制、Ent schema/生成代码、Repository、鉴权显式投影和缓存快照全链路传递。鉴权快照升级至 v29，旧快照需重新加载。
+- 保存后新请求生效，已建立的 WebSocket 会话需重连。上游合并若更改档位归一化、转发路径、分组上下文或缓存版本，必须重新核对所有入口，不能只保留前端选项。
+
+### 关键位置与验证
+
+- 核心策略：[`group_openai_fast_policy.go`](../backend/internal/service/group_openai_fast_policy.go)、[`openai_group_fast_policy.go`](../backend/internal/service/openai_group_fast_policy.go)、[`openai_gateway_request_body.go`](../backend/internal/service/openai_gateway_request_body.go)、[`openai_gateway_forward.go`](../backend/internal/service/openai_gateway_forward.go)、[`openai_gateway_messages_chat_fallback.go`](../backend/internal/service/openai_gateway_messages_chat_fallback.go)。
+- 管理与缓存：[`group_handler.go`](../backend/internal/handler/admin/group_handler.go)、[`admin_group.go`](../backend/internal/service/admin_group.go)、[`admin_group_duplicate.go`](../backend/internal/service/admin_group_duplicate.go)、[`group_repo.go`](../backend/internal/repository/group_repo.go)、[`api_key_repo.go`](../backend/internal/repository/api_key_repo.go)、[`api_key_auth_cache_impl.go`](../backend/internal/service/api_key_auth_cache_impl.go)。前端为 [`GroupsView.vue`](../frontend/src/views/admin/GroupsView.vue)、[`groupsOpenAIFast.ts`](../frontend/src/views/admin/groupsOpenAIFast.ts) 及共享类型、中英文文案。
+- 策略与入口测试：[`openai_group_fast_policy_test.go`](../backend/internal/service/openai_group_fast_policy_test.go)、[`openai_group_fast_policy_messages_test.go`](../backend/internal/service/openai_group_fast_policy_messages_test.go)（需 `unit` tag）、[`openai_group_fast_policy_forwarding_test.go`](../backend/internal/server/middleware/openai_group_fast_policy_forwarding_test.go)；并保留现有 Fast/Flex、WebSocket 和全路由冲突字段回归。覆盖分组隔离、两个加速档位、强制设置不能覆盖限制、普通请求不误拒、compact 路由提示和 Messages 直转行为。
+- 管理与持久化测试：[`admin_group_openai_fast_policy_test.go`](../backend/internal/service/admin_group_openai_fast_policy_test.go)（需 `unit` tag）、[`group_handler_openai_fast_policy_test.go`](../backend/internal/handler/admin/group_handler_openai_fast_policy_test.go)、[`group_mapper_openai_fast_policy_test.go`](../backend/internal/handler/dto/group_mapper_openai_fast_policy_test.go)、[`api_key_auth_cache_openai_fast_test.go`](../backend/internal/service/api_key_auth_cache_openai_fast_test.go)；数据库部分在现有 group Repository、鉴权投影、Schema 和失效触发器 integration 测试中扩展。
+- 前端测试：[`GroupsView.openaiForcedTier.spec.ts`](../frontend/src/views/admin/__tests__/GroupsView.openaiForcedTier.spec.ts)、[`groupsOpenAIFast.spec.ts`](../frontend/src/views/admin/__tests__/groupsOpenAIFast.spec.ts)，以及语言键完整性测试。
+
+### 本轮验证与待确认项（2026-12-14）
+
+- 前端三个测试文件共 **28 项通过**；相关 ESLint、typecheck 和生产 build（含 i18n 检查）通过。后端管理服务、DTO、鉴权缓存、复制、Fast/Flex、HTTP / WebSocket / Messages 和 compact 定向回归通过，`git diff --check` 通过。
+- 鉴权到本地 httptest HTTP 上游的分组隔离 **42 个场景通过**，另有 **20 个重复字段场景**确认返回 400 且不触达上游；现有全网关路由冲突校验回归通过。本轮未向 OpenAI 官方发送请求。
+- Go 常规构建和包含前端的 embed 构建通过。数据库 integration 测试已编译，但因 Docker 不可用被框架跳过，尚未实际验证本次迁移、CHECK、SQL 触发器和数据库往返；不得将跳过记作数据库验证通过。
+- 本轮未部署。上线时需执行随程序提供的数据库迁移，并在运行环境验证保存后分组隔离、降级后的实际出站与计费、WebSocket 重连生效及数据库缓存失效；旧分组默认行为应保持不变。
 
 ## 升级验证记录
 
