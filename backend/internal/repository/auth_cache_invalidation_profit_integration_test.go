@@ -87,6 +87,7 @@ func TestAuthCacheInvalidationTrigger_ProfitControlColumns(t *testing.T) {
 		"peak_start":           "peak_start = '08:00'",
 		"peak_end":             "peak_end = '09:00'",
 		"peak_rate_multiplier": "peak_rate_multiplier = 1.2",
+		"openai_fast_policy":   "openai_fast_policy = 'deny'",
 	} {
 		t.Run(name, func(t *testing.T) {
 			clear()

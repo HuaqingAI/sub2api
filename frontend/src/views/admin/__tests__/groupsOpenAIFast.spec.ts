@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   normalizeGroupOpenAIFast,
+  normalizeGroupOpenAIFastPolicy,
   supportsGroupOpenAIFast,
 } from "../groupsOpenAIFast";
 import en from "@/i18n/locales/en/admin/overview";
@@ -19,6 +20,18 @@ describe("groupsOpenAIFast", () => {
     expect(normalizeGroupOpenAIFast("composite", true)).toBe(true);
     expect(normalizeGroupOpenAIFast("anthropic", true)).toBe(false);
     expect(normalizeGroupOpenAIFast("openai", false)).toBe(false);
+  });
+
+  it("defaults legacy and unsupported groups to allow", () => {
+    expect(normalizeGroupOpenAIFastPolicy("openai", undefined)).toBe("allow");
+    expect(normalizeGroupOpenAIFastPolicy("openai", "")).toBe("allow");
+    expect(normalizeGroupOpenAIFastPolicy("openai", "unknown")).toBe("allow");
+    expect(normalizeGroupOpenAIFastPolicy("anthropic", "deny")).toBe("allow");
+  });
+
+  it.each(["downgrade", "deny"])("preserves %s for OpenAI and composite groups", (policy) => {
+    expect(normalizeGroupOpenAIFastPolicy("openai", policy)).toBe(policy);
+    expect(normalizeGroupOpenAIFastPolicy("composite", policy)).toBe(policy);
   });
 
   it("provides localized Ultra Fast switch labels naming the supported models", () => {

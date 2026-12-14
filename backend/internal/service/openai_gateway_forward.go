@@ -725,39 +725,20 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 	}
 
-	rawTier := requestView.ServiceTier
-	if forcedTier := openAIGroupForcedServiceTier(ctx, account, upstreamModel); forcedTier != "" {
-		rawTier = forcedTier
-		if requestView.ServiceTier != forcedTier {
-			markPatchSet("service_tier", forcedTier)
+	tier, tierErr := s.resolveOpenAIRequestServiceTier(ctx, account, upstreamModel, requestView.ServiceTier)
+	if tierErr != nil {
+		var blocked *OpenAIFastBlockedError
+		if errors.As(tierErr, &blocked) {
+			writeOpenAIFastPolicyBlockedResponse(c, blocked)
 		}
+		return nil, tierErr
 	}
-	if rawTier != "" {
-		if normTier := normalizedOpenAIServiceTierValue(rawTier); normTier != "" {
-			action, errMsg := s.evaluateOpenAIFastPolicy(ctx, account, upstreamModel, normTier)
-			switch action {
-			case BetaPolicyActionBlock:
-				msg := errMsg
-				if msg == "" {
-					msg = fmt.Sprintf("openai service_tier=%s is not allowed for model %s", normTier, upstreamModel)
-				}
-				blocked := &OpenAIFastBlockedError{Message: msg}
-				writeOpenAIFastPolicyBlockedResponse(c, blocked)
-				return nil, blocked
-			case BetaPolicyActionFilter:
-				markPatchDelete("service_tier")
-			case OpenAIFastPolicyActionForcePriority:
-				if rawTier != OpenAIFastTierPriority {
-					markPatchSet("service_tier", OpenAIFastTierPriority)
-				}
-			default:
-				if normTier != rawTier {
-					markPatchSet("service_tier", normTier)
-				}
-			}
+	if tier != requestView.ServiceTier {
+		if tier == "" {
+			markPatchDelete("service_tier")
+		} else {
+			markPatchSet("service_tier", tier)
 		}
-	} else if s.shouldForceOpenAIFastPriorityForMissingTier(ctx, account, upstreamModel) {
-		markPatchSet("service_tier", OpenAIFastTierPriority)
 	}
 
 	if account.UsesOpenAICodexProtocol() {

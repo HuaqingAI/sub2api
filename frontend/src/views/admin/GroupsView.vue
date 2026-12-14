@@ -1522,6 +1522,29 @@
           <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
             {{ t("admin.groups.openaiFast.title") }}
           </h4>
+          <div class="mb-4">
+            <label for="create-openai-fast-policy" class="input-label">
+              {{ t("admin.groups.openaiFast.policy") }}
+            </label>
+            <Select
+              id="create-openai-fast-policy"
+              data-testid="create-openai-fast-policy"
+              v-model="createForm.openai_fast_policy"
+              :options="openaiFastPolicyOptions"
+              :aria-label="t('admin.groups.openaiFast.policy')"
+              aria-describedby="create-openai-fast-policy-hint"
+            />
+            <p id="create-openai-fast-policy-hint" class="input-hint">
+              {{ t("admin.groups.openaiFast.policyHint") }}
+            </p>
+            <p
+              v-if="createForm.openai_fast_policy !== 'allow'"
+              class="text-xs text-amber-600 dark:text-amber-400 mt-2"
+              data-testid="create-openai-fast-restricted-hint"
+            >
+              {{ t("admin.groups.openaiFast.restrictedHint") }}
+            </p>
+          </div>
           <div class="flex items-center justify-between gap-4">
             <label class="text-sm text-gray-600 dark:text-gray-400">
               {{ t("admin.groups.openaiFast.force") }}
@@ -1530,6 +1553,8 @@
               data-testid="create-force-openai-fast"
               :aria-label="t('admin.groups.openaiFast.force')"
               v-model="createForm.force_openai_fast"
+              :disabled="createForm.openai_fast_policy !== 'allow'"
+              class="disabled:cursor-not-allowed disabled:opacity-50"
             />
           </div>
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
@@ -1543,6 +1568,8 @@
               data-testid="create-force-openai-ultrafast"
               :aria-label="t('admin.groups.openaiFast.forceUltrafast')"
               v-model="createForm.force_openai_ultrafast"
+              :disabled="createForm.openai_fast_policy !== 'allow'"
+              class="disabled:cursor-not-allowed disabled:opacity-50"
             />
           </div>
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
@@ -3128,6 +3155,29 @@
           <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
             {{ t("admin.groups.openaiFast.title") }}
           </h4>
+          <div class="mb-4">
+            <label for="edit-openai-fast-policy" class="input-label">
+              {{ t("admin.groups.openaiFast.policy") }}
+            </label>
+            <Select
+              id="edit-openai-fast-policy"
+              data-testid="edit-openai-fast-policy"
+              v-model="editForm.openai_fast_policy"
+              :options="openaiFastPolicyOptions"
+              :aria-label="t('admin.groups.openaiFast.policy')"
+              aria-describedby="edit-openai-fast-policy-hint"
+            />
+            <p id="edit-openai-fast-policy-hint" class="input-hint">
+              {{ t("admin.groups.openaiFast.policyHint") }}
+            </p>
+            <p
+              v-if="editForm.openai_fast_policy !== 'allow'"
+              class="text-xs text-amber-600 dark:text-amber-400 mt-2"
+              data-testid="edit-openai-fast-restricted-hint"
+            >
+              {{ t("admin.groups.openaiFast.restrictedHint") }}
+            </p>
+          </div>
           <div class="flex items-center justify-between gap-4">
             <label class="text-sm text-gray-600 dark:text-gray-400">
               {{ t("admin.groups.openaiFast.force") }}
@@ -3136,6 +3186,8 @@
               data-testid="edit-force-openai-fast"
               :aria-label="t('admin.groups.openaiFast.force')"
               v-model="editForm.force_openai_fast"
+              :disabled="editForm.openai_fast_policy !== 'allow'"
+              class="disabled:cursor-not-allowed disabled:opacity-50"
             />
           </div>
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
@@ -3149,6 +3201,8 @@
               data-testid="edit-force-openai-ultrafast"
               :aria-label="t('admin.groups.openaiFast.forceUltrafast')"
               v-model="editForm.force_openai_ultrafast"
+              :disabled="editForm.openai_fast_policy !== 'allow'"
+              class="disabled:cursor-not-allowed disabled:opacity-50"
             />
           </div>
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
@@ -4207,6 +4261,7 @@ import type {
   CompositeRouteEndpoint,
   CompositeRouteMatchType,
   GroupI18n,
+  GroupOpenAIFastPolicy,
   GroupPlatform,
   SubscriptionType,
 } from "@/types";
@@ -4262,6 +4317,7 @@ import {
 } from "./groupsMessagesDispatch";
 import {
   normalizeGroupOpenAIFast,
+  normalizeGroupOpenAIFastPolicy,
   supportsGroupOpenAIFast,
 } from "./groupsOpenAIFast";
 import {
@@ -4873,6 +4929,12 @@ const submitEditAllowlistCustomEntry = () => {
   }
 };
 
+const openaiFastPolicyOptions = computed(() => [
+  { value: "allow", label: t("admin.groups.openaiFast.policyAllow") },
+  { value: "downgrade", label: t("admin.groups.openaiFast.policyDowngrade") },
+  { value: "deny", label: t("admin.groups.openaiFast.policyDeny") },
+]);
+
 const createForm = reactive({
   name: "",
   description: "",
@@ -4885,6 +4947,7 @@ const createForm = reactive({
   weekly_limit_usd: null as number | null,
   monthly_limit_usd: null as number | null,
   long_context_pricing_enabled: true,
+  openai_fast_policy: "allow" as GroupOpenAIFastPolicy,
   force_openai_fast: false,
   force_openai_ultrafast: false,
   free_openai_fast: false,
@@ -5253,6 +5316,7 @@ const editForm = reactive({
   weekly_limit_usd: null as number | null,
   monthly_limit_usd: null as number | null,
   long_context_pricing_enabled: true,
+  openai_fast_policy: "allow" as GroupOpenAIFastPolicy,
   force_openai_fast: false,
   force_openai_ultrafast: false,
   free_openai_fast: false,
@@ -5746,6 +5810,7 @@ const closeCreateModal = () => {
   createForm.video_price_1080p = null;
   createForm.video_model_prices = createVideoModelPricesForm();
   createForm.long_context_pricing_enabled = true;
+  createForm.openai_fast_policy = "allow";
   createForm.force_openai_fast = false;
   createForm.force_openai_ultrafast = false;
   createForm.free_openai_fast = false;
@@ -5870,6 +5935,10 @@ const handleCreateGroup = async () => {
     // 构建请求数据，包含模型路由配置
     const requestData = {
       ...createGroupForm,
+      openai_fast_policy: normalizeGroupOpenAIFastPolicy(
+        createForm.platform,
+        createForm.openai_fast_policy,
+      ),
       force_openai_fast: normalizeGroupOpenAIFast(
         createForm.platform,
         createForm.force_openai_fast,
@@ -6026,6 +6095,10 @@ const handleEdit = async (group: AdminGroup) => {
   editForm.monthly_limit_usd = group.monthly_limit_usd;
   editForm.long_context_pricing_enabled =
     group.long_context_pricing_enabled ?? true;
+  editForm.openai_fast_policy = normalizeGroupOpenAIFastPolicy(
+    group.platform,
+    group.openai_fast_policy,
+  );
   editForm.force_openai_fast = group.force_openai_fast ?? false;
   editForm.force_openai_ultrafast = group.force_openai_ultrafast ?? false;
   editForm.free_openai_fast = group.free_openai_fast ?? false;
@@ -6163,6 +6236,7 @@ const closeEditModal = () => {
   editForm.video_price_1080p = null;
   editForm.video_model_prices = createVideoModelPricesForm();
   editForm.long_context_pricing_enabled = true;
+  editForm.openai_fast_policy = "allow";
   editForm.force_openai_fast = false;
   editForm.force_openai_ultrafast = false;
   editForm.free_openai_fast = false;
@@ -6221,6 +6295,10 @@ const handleUpdateGroup = async () => {
     // 转换 fallback_group_id: null -> 0 (后端使用 0 表示清除)
     const payload = {
       ...editForm,
+      openai_fast_policy: normalizeGroupOpenAIFastPolicy(
+        editForm.platform,
+        editForm.openai_fast_policy,
+      ),
       force_openai_fast: normalizeGroupOpenAIFast(
         editForm.platform,
         editForm.force_openai_fast,

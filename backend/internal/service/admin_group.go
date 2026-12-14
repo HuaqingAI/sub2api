@@ -368,8 +368,12 @@ func groupSupportsOpenAIFast(platform string) bool {
 }
 
 func sanitizeGroupOpenAIFast(group *Group) {
+	if group != nil {
+		group.OpenAIFastPolicy = NormalizeGroupOpenAIFastPolicy(group.OpenAIFastPolicy)
+	}
 	if group == nil || !groupSupportsOpenAIFast(group.Platform) {
 		if group != nil {
+			group.OpenAIFastPolicy = GroupOpenAIFastPolicyAllow
 			group.ForceOpenAIFast = false
 			group.ForceOpenAIUltrafast = false
 			group.FreeOpenAIFast = false
@@ -410,6 +414,9 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 	}
 
 	platform := NormalizeGroupPlatform(input.Platform)
+	if err := validateGroupOpenAIFastPolicy(input.OpenAIFastPolicy); err != nil {
+		return nil, err
+	}
 	// 固定账号 manifest 配置：账号绑定发生在创建之后，创建时无法校验成员关系，
 	// 拒绝开启并在创建后的编辑里配置。
 	if normalizeCodexModelsManifestConfig(platform, input.CodexModelsManifestConfig).Enabled {
@@ -630,6 +637,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		AllowLive:                       input.AllowLive,
 		ForceOpenAIFast:                 input.ForceOpenAIFast,
 		ForceOpenAIUltrafast:            input.ForceOpenAIUltrafast,
+		OpenAIFastPolicy:                NormalizeGroupOpenAIFastPolicy(input.OpenAIFastPolicy),
 		FreeOpenAIFast:                  input.FreeOpenAIFast,
 		RequireOAuthOnly:                input.RequireOAuthOnly,
 		RequirePrivacySet:               input.RequirePrivacySet,
@@ -784,6 +792,11 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	}
 	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple {
 		normalizeUpdateGroupInputForSimpleMode(input)
+	}
+	if input.OpenAIFastPolicy != nil {
+		if err := validateGroupOpenAIFastPolicy(*input.OpenAIFastPolicy); err != nil {
+			return nil, err
+		}
 	}
 
 	// 渠道缓存里存了 groupID → platform 的映射，改了平台要让它失效（见函数末尾）
@@ -1025,6 +1038,9 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	}
 	if input.ForceOpenAIUltrafast != nil {
 		group.ForceOpenAIUltrafast = *input.ForceOpenAIUltrafast
+	}
+	if input.OpenAIFastPolicy != nil {
+		group.OpenAIFastPolicy = NormalizeGroupOpenAIFastPolicy(*input.OpenAIFastPolicy)
 	}
 	if input.FreeOpenAIFast != nil {
 		group.FreeOpenAIFast = *input.FreeOpenAIFast
