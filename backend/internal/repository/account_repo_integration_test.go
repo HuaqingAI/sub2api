@@ -1995,6 +1995,109 @@ func (s *AccountRepoSuite) TestBulkUpdate_OpenAITierWithModelMappingModes() {
 	}
 }
 
+func (s *AccountRepoSuite) TestBulkUpdate_VideoBridgeWithModelMappingModes() {
+	for _, operation := range []string{"append", "replace_mappings", "clear_aliases", "replace"} {
+		for _, videoChange := range []string{"enable", "disable", "clear", "clear_legacy"} {
+			s.Run(operation+"/"+videoChange, func() {
+				account := mustCreateAccount(s.T(), s.client, &service.Account{
+					Name:     "video-mapping-" + operation + "-" + videoChange,
+					Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+					Credentials: map[string]any{
+						"access_token": "kept", "base_url": "https://old.example.com/v1",
+						"model_mapping": map[string]any{"whitelist": "whitelist", "old-alias": "old-target"},
+					},
+					Extra: map[string]any{
+						service.CodexVideoReadBridgeExtraKey: true, service.CodexVideoReadBridgeLegacyExtraKey: true,
+						"kept": "extra", "openai": map[string]any{
+							service.CodexVideoReadBridgeExtraKey: true, service.CodexVideoReadBridgeLegacyExtraKey: true,
+							"kept": "nested-extra",
+						},
+					},
+				})
+				_, err := s.repo.sql.ExecContext(s.ctx, "TRUNCATE scheduler_outbox")
+				s.Require().NoError(err)
+
+				mapping := map[string]any{"new-alias": "new-target"}
+				wantMapping := map[string]any{"whitelist": "whitelist", "new-alias": "new-target"}
+				mode := operation
+				switch operation {
+				case "append":
+					mapping["old-alias"] = "ignored-conflict"
+					wantMapping["old-alias"] = "old-target"
+				case "clear_aliases":
+					mode = "replace_mappings"
+					mapping = map[string]any{}
+					wantMapping = map[string]any{"whitelist": "whitelist"}
+				case "replace":
+					wantMapping = map[string]any{"new-alias": "new-target"}
+				}
+				videoExtra := map[string]any{service.CodexVideoReadBridgeExtraKey: true}
+				switch videoChange {
+				case "disable":
+					videoExtra[service.CodexVideoReadBridgeExtraKey] = false
+				case "clear":
+					videoExtra[service.CodexVideoReadBridgeExtraKey] = nil
+				case "clear_legacy":
+					videoExtra = map[string]any{service.CodexVideoReadBridgeLegacyExtraKey: nil}
+				}
+				updates := service.AccountBulkUpdate{
+					ModelMappingMode: mode,
+					Credentials:      map[string]any{"model_mapping": mapping},
+					Extra:            videoExtra, MappingStats: make(map[int64]service.ModelMappingAppendStats),
+				}
+				rows, err := s.repo.BulkUpdate(s.ctx, []int64{account.ID}, updates)
+				s.Require().NoError(err)
+				s.Require().Equal(int64(1), rows)
+				got, err := s.repo.GetByID(s.ctx, account.ID)
+				s.Require().NoError(err)
+				s.Require().Equal(wantMapping, got.Credentials["model_mapping"])
+				s.Require().Equal("kept", got.Credentials["access_token"])
+				s.Require().Equal("https://old.example.com/v1", got.Credentials["base_url"])
+				s.Require().Equal("extra", got.Extra["kept"])
+				nested, ok := got.Extra["openai"].(map[string]any)
+				s.Require().True(ok)
+				s.Require().Equal("nested-extra", nested["kept"])
+				if videoChange == "clear" || videoChange == "clear_legacy" {
+					s.Require().NotContains(got.Extra, service.CodexVideoReadBridgeLegacyExtraKey)
+					s.Require().NotContains(nested, service.CodexVideoReadBridgeExtraKey)
+					s.Require().NotContains(nested, service.CodexVideoReadBridgeLegacyExtraKey)
+				} else {
+					s.Require().Equal(true, got.Extra[service.CodexVideoReadBridgeLegacyExtraKey])
+					s.Require().Equal(true, nested[service.CodexVideoReadBridgeExtraKey])
+					s.Require().Equal(true, nested[service.CodexVideoReadBridgeLegacyExtraKey])
+				}
+				if videoChange == "clear" {
+					s.Require().NotContains(got.Extra, service.CodexVideoReadBridgeExtraKey)
+					s.Require().Nil(got.CodexVideoReadBridgeOverride())
+				} else {
+					wantEnabled := videoChange != "disable"
+					s.Require().Equal(wantEnabled, got.Extra[service.CodexVideoReadBridgeExtraKey])
+					s.Require().NotNil(got.CodexVideoReadBridgeOverride())
+					s.Require().Equal(wantEnabled, *got.CodexVideoReadBridgeOverride())
+				}
+				if operation == "append" {
+					s.Require().Equal(1, updates.MappingStats[account.ID].Added)
+					s.Require().Equal([]string{"old-alias"}, updates.MappingStats[account.ID].Conflicts)
+					updates.Extra = nil
+					rows, err = s.repo.BulkUpdate(s.ctx, []int64{account.ID}, updates)
+					s.Require().NoError(err)
+					s.Require().Zero(rows)
+					s.Require().True(updates.MappingStats[account.ID].NoChanges)
+					afterNoOp, err := s.repo.GetByID(s.ctx, account.ID)
+					s.Require().NoError(err)
+					s.Require().Equal(got.UpdatedAt, afterNoOp.UpdatedAt)
+					s.Require().Equal(got.Credentials, afterNoOp.Credentials)
+					s.Require().Equal(got.Extra, afterNoOp.Extra)
+				}
+				var eventCount int
+				err = scanSingleRow(s.ctx, s.repo.sql, "SELECT COUNT(*) FROM scheduler_outbox", nil, &eventCount)
+				s.Require().NoError(err)
+				s.Require().Equal(1, eventCount)
+			})
+		}
+	}
+}
+
 func (s *AccountRepoSuite) TestBulkUpdate_MergeExtra() {
 	a1 := mustCreateAccount(s.T(), s.client, &service.Account{
 		Name:  "bulk-extra",
