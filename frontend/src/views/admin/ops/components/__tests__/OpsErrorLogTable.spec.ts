@@ -83,6 +83,12 @@ describe('OpsErrorLogTable user/api-key/account columns', () => {
     expect(wrapper.findAll('thead th').map((header) => header.text())).toContain('admin.usage.requestId')
     expect(wrapper.text()).toContain('req-visible-1')
   })
+
+  it.each(['cyber_policy', 'claude_safeguard'])('groups %s with cyber errors without changing the default columns', (type) => {
+    const wrapper = mountTable({ phase: 'request', type })
+    expect(wrapper.text()).toContain('usage.errors.categories.cyber')
+    expect(wrapper.findAll('thead th').map(header => header.text())).not.toContain('admin.usage.requestId')
+  })
 })
 
 describe('OpsErrorLogTable column order', () => {

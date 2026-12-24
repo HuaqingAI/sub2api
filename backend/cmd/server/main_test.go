@@ -1,74 +1,45 @@
 package main
 
 import (
+	"bytes"
+	"log/slog"
 	"testing"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseShutdownTimeout(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name  string
-		raw   string
-		want  time.Duration
-		valid bool
+	for _, tt := range []struct {
+		name    string
+		raw     string
+		seconds int
+		want    time.Duration
+		warn    bool
 	}{
-		{
-			name:  "empty uses default",
-			raw:   "",
-			want:  defaultShutdownTimeout,
-			valid: true,
-		},
-		{
-			name:  "whitespace uses default",
-			raw:   "  ",
-			want:  defaultShutdownTimeout,
-			valid: true,
-		},
-		{
-			name:  "parses seconds",
-			raw:   "300s",
-			want:  300 * time.Second,
-			valid: true,
-		},
-		{
-			name:  "parses compound duration",
-			raw:   "1m30s",
-			want:  90 * time.Second,
-			valid: true,
-		},
-		{
-			name:  "invalid duration uses default",
-			raw:   "not-a-duration",
-			want:  defaultShutdownTimeout,
-			valid: false,
-		},
-		{
-			name:  "zero duration uses default",
-			raw:   "0s",
-			want:  defaultShutdownTimeout,
-			valid: false,
-		},
-		{
-			name:  "negative duration uses default",
-			raw:   "-1s",
-			want:  defaultShutdownTimeout,
-			valid: false,
-		},
-	}
-
-	for _, tt := range tests {
-		tt := tt
+		{"empty uses default", "", 0, 5 * time.Second, false},
+		{"whitespace uses default", "  ", 5, 5 * time.Second, false},
+		{"parses seconds", "300s", 5, 300 * time.Second, false},
+		{"parses compound duration", " 1m30s ", 30, 90 * time.Second, false},
+		{"preserves fractional seconds", "250ms", 5, 250 * time.Millisecond, false},
+		{"blank respects configured seconds", " ", 30, 30 * time.Second, false},
+		{"invalid duration uses default", "not-a-duration", 30, 5 * time.Second, true},
+		{"zero duration uses default", "0s", 30, 5 * time.Second, true},
+		{"negative duration uses default", "-1s", 30, 5 * time.Second, true},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			got, valid := parseShutdownTimeout(tt.raw)
-			if got != tt.want {
-				t.Fatalf("parseShutdownTimeout(%q) duration = %s, want %s", tt.raw, got, tt.want)
-			}
-			if valid != tt.valid {
-				t.Fatalf("parseShutdownTimeout(%q) valid = %t, want %t", tt.raw, valid, tt.valid)
+			t.Setenv("SHUTDOWN_TIMEOUT", tt.raw)
+			var logs bytes.Buffer
+			prev := slog.Default()
+			t.Cleanup(func() { slog.SetDefault(prev) })
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			cfg := config.ServerConfig{ShutdownTimeoutSeconds: tt.seconds}
+			require.Equal(t, tt.want, cfg.ShutdownTimeout())
+			if tt.warn {
+				require.Contains(t, logs.String(), "Invalid SHUTDOWN_TIMEOUT")
+			} else {
+				require.Empty(t, logs.String())
 			}
 		})
 	}

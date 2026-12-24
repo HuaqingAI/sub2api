@@ -65,6 +65,7 @@ vi.mock('@/api/admin', () => ({
     users: {
       getById,
     },
+    groups: { list: vi.fn(async () => ({ items: [] })) },
   },
 }))
 
@@ -206,6 +207,21 @@ describe('admin UsageView route filters', () => {
   afterEach(() => {
     Object.keys(routeQuery).forEach((key) => delete routeQuery[key])
     vi.useRealTimers()
+  })
+
+  it('marks the fast list total as a lower bound and clears it on the last page', async () => {
+    list.mockResolvedValueOnce({ items: [], total: 21, pages: 2, total_is_lower_bound: true })
+      .mockResolvedValueOnce({ items: [], total: 37, pages: 2 })
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    const pagination = wrapper.getComponent({ name: 'Pagination' })
+    expect(pagination.props('totalIsLowerBound')).toBe(true)
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ exact_total: false }), expect.anything())
+
+    pagination.vm.$emit('update:page', 2)
+    await flushPromises()
+    expect(pagination.props('total')).toBe(37)
+    expect(pagination.props('totalIsLowerBound')).toBe(false)
   })
 
   it('shows the routed user while applying user_id to usage requests', async () => {
@@ -696,6 +712,45 @@ describe('admin UsageView errors tab filter forwarding', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('keeps the trimmed Request ID across fast pagination, error details and the account chart', async () => {
+    const wrapper = mount(UsageView, {
+      global: { stubs: {
+        AppLayout: AppLayoutStub, UsageStatsCards: true, UsageTable: true, UsageExportProgress: true,
+        UsageCleanupDialog: true, UserBalanceHistoryModal: true, Pagination: true, Select: true,
+        DateRangePicker: true, Icon: true, TokenUsageTrend: true, ModelDistributionChart: true,
+        GroupDistributionChart: true, EndpointDistributionChart: true, AccountErrorDistributionChart: true,
+        UserTokenRanking: true, OpsErrorLogTable: true, OpsErrorDetailModal: true,
+      } },
+    })
+    await flushPromises()
+    list.mockResolvedValueOnce({ items: [], total: 21, pages: 2, total_is_lower_bound: true })
+      .mockResolvedValueOnce({ items: [], total: 21, pages: 2 })
+    const input = 'input[placeholder="Request ID"]'
+    await wrapper.get(input).setValue('  req-42  ')
+    await flushPromises()
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({
+      request_id: 'req-42', page: 1, exact_total: false,
+    }), expect.anything())
+    expect(getAccountErrorDistribution).toHaveBeenLastCalledWith(expect.objectContaining({ request_id: 'req-42' }))
+
+    const pagination = wrapper.getComponent({ name: 'Pagination' })
+    expect(pagination.props('totalIsLowerBound')).toBe(true)
+    pagination.vm.$emit('update:page', 2)
+    await flushPromises()
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ request_id: 'req-42', page: 2 }), expect.anything())
+    expect(pagination.props('totalIsLowerBound')).toBe(false)
+
+    const tabs = wrapper.findAll('[data-testid="usage-detail-tab"]')
+    await tabs[1].trigger('click')
+    expect(listErrorLogs).toHaveBeenLastCalledWith(expect.objectContaining({ request_id: 'req-42' }))
+    await wrapper.get(input).setValue('  req-43 ')
+    expect(listErrorLogs).toHaveBeenLastCalledWith(expect.objectContaining({ request_id: 'req-43' }))
+    expect(getAccountErrorDistribution).toHaveBeenLastCalledWith(expect.objectContaining({ request_id: 'req-43' }))
+    await tabs[2].trigger('click')
+    expect(wrapper.find(input).exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('forwards model/account_id/group_id to listErrorLogs on the errors tab', async () => {

@@ -171,7 +171,103 @@ describe('BulkEditAccountModal', () => {
     })
   })
 
-  it('appends new mappings by default and keeps per-account results visible until closed', async () => {
+  it.each(['ollama_cloud', 'typesafe'])('keeps %s legacy whitelists out of alias-only changes', async (platform) => {
+    const wrapper = mountModal({ selectedPlatforms: [platform] })
+    await wrapper.get('#bulk-edit-model-restriction-enabled').setValue(true)
+    await wrapper.findAll('button').find(button => button.text() === 'admin.accounts.modelMapping')!.trigger('click')
+    await wrapper.get('[data-testid="bulk-mapping-replace-mode"]').trigger('click')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    wrapper.findAllComponents(ConfirmDialog)[1].vm.$emit('confirm')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      credentials: { model_mapping: {} },
+      model_mapping_mode: 'replace_mappings'
+    })
+  })
+
+  it('syncs a filtered Ollama draft and its protocol URLs without clearing legacy whitelists', async () => {
+    const platform = 'ollama_cloud'
+    syncUpstreamModels.mockResolvedValue({ models: ['model-a'] })
+    const wrapper = mountModal({
+      accountIds: [],
+      selectedPlatforms: [],
+      target: {
+        mode: 'filtered', filters: { platform }, previewCount: 2,
+        selectedPlatforms: [platform], selectedTypes: ['apikey'], baseAccountId: 42
+      }
+    })
+    await wrapper.get('[data-testid="sync-upstream-models"]').trigger('click')
+    await flushPromises()
+    const base = 'https://api.example.com/v1'
+    await wrapper.get('#bulk-edit-base-url-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-base-url').setValue(base)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith({
+      filters: { platform },
+      credentials: {
+        base_url: base,
+        api_base_urls: { chat_completions: base, responses: base, anthropic: 'https://api.example.com' },
+        model_mapping: { 'model-a': 'model-a' }
+      },
+      model_mapping_mode: 'append'
+    })
+  })
+
+  it.each([
+    { selectedPlatforms: ['typesafe', 'openai'], platformsComplete: true },
+    { selectedPlatforms: ['ollama_cloud'], platformsComplete: false },
+  ])('omits platform-specific fields with mixed or incomplete selections: %o', async (scope) => {
+    const wrapper = mountModal({ target: { mode: 'selected', ...scope } })
+    await wrapper.get('#bulk-edit-model-restriction-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-base-url-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-base-url').setValue('https://api.example.com/v1')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      credentials: { model_mapping: {}, base_url: 'https://api.example.com/v1' }
+    })
+  })
+
+  it.each(['ollama_cloud', 'typesafe'])('clears the %s legacy whitelist on a full filtered replacement', async (platform) => {
+    const wrapper = mountModal({
+      accountIds: [],
+      selectedPlatforms: [],
+      target: {
+        mode: 'filtered', filters: { platform }, previewCount: 2,
+        selectedPlatforms: [platform], selectedTypes: ['apikey']
+      }
+    })
+    await wrapper.get('#bulk-edit-model-restriction-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith({
+      filters: { platform },
+      credentials: { model_mapping: {} },
+      extra: { allowed_models: null }
+    })
+  })
+
+  it('does not infer a platform from selected rows or the first page of a filtered result', async () => {
+    const wrapper = mountModal({
+      selectedPlatforms: ['ollama_cloud'],
+      target: {
+        mode: 'filtered', filters: { status: 'active' }, previewCount: 200,
+        selectedPlatforms: ['ollama_cloud'], selectedTypes: ['apikey']
+      }
+    })
+    await wrapper.get('#bulk-edit-model-restriction-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-base-url-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-base-url').setValue('https://api.example.com/v1')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith({
+      filters: { status: 'active' },
+      credentials: { model_mapping: {}, base_url: 'https://api.example.com/v1' }
+    })
+  })
+
+  it.each(['openai', 'ollama_cloud', 'typesafe'])('appends %s mappings by default and keeps per-account results visible until closed', async (platform) => {
     vi.mocked(adminAPI.accounts.bulkUpdate).mockResolvedValueOnce({
       success: 2,
       failed: 0,
@@ -181,7 +277,7 @@ describe('BulkEditAccountModal', () => {
         { account_id: 2, success: true, unchanged: true, mapping_added: 0, mapping_conflicts: ['gpt-5.6-sol-1m'] }
       ]
     } as any)
-    const wrapper = mountModal({ selectedPlatforms: ['openai'] })
+    const wrapper = mountModal({ selectedPlatforms: [platform] })
     await wrapper.get('#bulk-edit-model-restriction-enabled').setValue(true)
     await wrapper.findAll('button').find(button => button.text() === 'admin.accounts.modelMapping')!.trigger('click')
     expect(wrapper.get('[data-testid="bulk-mapping-append-mode"]').attributes('aria-pressed')).toBe('true')
@@ -1567,5 +1663,39 @@ describe('BulkEditAccountModal', () => {
       }
     })
     wrapper.unmount()
+
+    // OpenAI API Key 批量编辑仅展示启用/禁用两态：启用写 true，禁用清为 null
+    const apiKeyWrapper = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['apikey']
+    })
+    expect(apiKeyWrapper.find('#bulk-edit-codex-video-read-bridge-enabled').exists()).toBe(true)
+    const apiKeySelect = apiKeyWrapper.get('[data-testid="bulk-codex-video-read-bridge-select"]')
+    expect((apiKeySelect.element as HTMLSelectElement).value).toBe('disabled')
+    expect(apiKeySelect.findAll('option').map(o => o.attributes('value'))).toEqual(['disabled', 'enabled'])
+
+    vi.mocked(adminAPI.accounts.bulkUpdate).mockClear()
+    await apiKeyWrapper.get('#bulk-edit-codex-video-read-bridge-enabled').setValue(true)
+    await apiKeySelect.setValue('enabled')
+    await apiKeyWrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: {
+        codex_video_read_bridge: true,
+        codex_video_read_bridge_enabled: null
+      }
+    })
+
+    vi.mocked(adminAPI.accounts.bulkUpdate).mockClear()
+    await apiKeySelect.setValue('disabled')
+    await apiKeyWrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: {
+        codex_video_read_bridge: null,
+        codex_video_read_bridge_enabled: null
+      }
+    })
+    apiKeyWrapper.unmount()
   })
 })

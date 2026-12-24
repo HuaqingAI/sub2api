@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"regexp"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -45,4 +46,34 @@ func TestGetAccountErrorBreakdownGroupsCategoriesByAccount(t *testing.T) {
 			},
 		},
 	}, result.Accounts)
+}
+
+func TestGetAccountErrorBreakdownFiltersRequestIDAndMergesCyberTypes(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	filter := &service.OpsErrorLogFilter{View: "all", RequestID: "  req_%42  "}
+	filter.ErrorPhasesAny, filter.ErrorTypesAny = service.CategoryToFilter("cyber")
+	where, _ := buildOpsErrorLogsWhere(filter)
+	require.Contains(t, where, "COALESCE(e.request_id,'') = $1")
+	require.Contains(t, where, "e.error_phase = ANY($2)")
+	require.Contains(t, where, "e.error_type = ANY($3)")
+
+	mock.ExpectQuery(regexp.QuoteMeta(where+" AND e.account_id IS NOT NULL")).
+		WithArgs("req_%42", `{"request"}`, `{"cyber_policy","claude_safeguard"}`).
+		WillReturnRows(sqlmock.NewRows([]string{"account_id", "account_name", "error_phase", "error_type", "total"}).
+			AddRow(int64(42), "primary", "request", "cyber_policy", int64(1)).
+			AddRow(int64(42), "primary", "request", "claude_safeguard", int64(2)))
+
+	repo := &opsRepository{db: db}
+	result, err := repo.GetAccountErrorBreakdown(context.Background(), filter)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+	require.Equal(t, []*service.OpsAccountErrorBreakdownItem{{
+		AccountID:   42,
+		AccountName: "primary",
+		Total:       3,
+		Categories:  []*service.OpsAccountErrorCategoryCount{{Category: "cyber", Count: 3}},
+	}}, result.Accounts)
 }

@@ -39,6 +39,7 @@
 - 错误表提供独立 Request ID 列，由列设置控制。共享 Ops 错误表未指定可见列时，保持原默认布局；用量表的 Request ID 默认隐藏，可手动开启。
 - 保持列设置及已有持久化行为。`request_id` 与上游另有的 `upstream_request_id` 应分别处理。
 - C04 的账号报错图表使用同一个 Request ID 筛选，页面与统计接口保持联动。
+- 快速分页返回 `total_is_lower_bound` 时显示总数下界，翻页保留 Request ID 筛选。精确总数返回后取消下界提示。
 
 ### 关键位置与验证
 
@@ -53,13 +54,15 @@
 
 - 环境变量 `SHUTDOWN_TIMEOUT` 接受 Go duration 格式，例如 `300s`、`1m30s`，允许首尾空白。
 - 未设置或仅空白时默认 **5 秒**；格式错误、零值和负值回退为 **5 秒**，非空非法值记录日志。
-- 该时长真正用于 HTTP server `Shutdown` 的 context deadline，并输出实际等待时长。
+- 从 v0.2.32 起，非空 `SHUTDOWN_TIMEOUT` 优先于上游秒数配置，支持不足一秒的时长。未设置或仅空白时沿用 `server.shutdown_timeout_seconds`（可由 `SERVER_SHUTDOWN_TIMEOUT_SECONDS` 设置，默认 5 秒）。非空但非法时即使配置了其他秒数也回退 5 秒。
+- 该时长用于完整停服时 HTTP server `Shutdown` 的 context deadline，日志输出实际采用的等待上限。蓝绿重载使用独立的 `server.graceful_reload_timeout_seconds`，重载期间收到整机停服信号后改用停服等待时长。
+- Unix 监督进程的强制退出计时需覆盖停服前的排空时间、请求等待（预算至少按 5 秒计算）和 15 秒清理余量，合计至少 30 秒。
 - 部署时，容器或进程管理器的终止宽限期需与关闭等待时间配合；此变量本身只控制应用侧等待时间。
 
 ### 关键位置与验证
 
-- 实现：[`backend/cmd/server/main.go`](../backend/cmd/server/main.go)。启动流程、信号处理和优雅关闭重构时需重新核对接入位置。
-- 自动测试：[`main_test.go`](../backend/cmd/server/main_test.go) 的 `TestParseShutdownTimeout`，覆盖空值、空白、秒数、组合时长、非法字符串、零和负数。
+- [`config.go`](../backend/internal/config/config.go) 中的 `ServerConfig.ShutdownTimeout` 和 `GetServerShutdownHardTimeout` 共用解析逻辑。[`main.go`](../backend/cmd/server/main.go) 中的 `shutdownServer` 处理完整停服和蓝绿切换。
+- [`main_test.go`](../backend/cmd/server/main_test.go) 的 `TestParseShutdownTimeout` 覆盖空白、组合时长、毫秒、优先级和非法值日志。[`shutdown_test.go`](../backend/cmd/server/shutdown_test.go) 的 `TestShutdownServer_DurationOverrideLimitsInflightHTTP` 使用 `unit` 标签验证在途请求。[监督进程计时测试](../backend/internal/config/config_test.go) 覆盖排空、清理余量和极大值防溢出。
 - 人工验收：在隔离环境分别设置有效值、非法值并触发正常关闭，检查日志及实际等待行为。
 
 ## C03：账号批量更新与模型映射
@@ -82,6 +85,7 @@
 - 普通白名单编辑保留完整映射提交方式；白名单留空可通过空对象表达支持所有模型。
 - “同步上游模型”使用基准账号获取模型：选中账号模式取首个选择账号，筛选模式取预览基准账号。同步写入批量草稿，再以追加方式保存；失败不改草稿，丢弃未保存同步内容前需确认。
 - Ollama Cloud 保存期定价校验按所选模式的最终映射执行：追加时检查保留的旧映射且忽略未生效的冲突目标，仅替换别名时检查保留的白名单，清空别名和完整替换仍保持各自语义；同时修改 `base_url` 时保留上游多协议 `api_base_urls` 同步。
+- 批量编辑时，追加、同步追加和仅替换别名都保留 `extra.allowed_models`。完整替换白名单时，仅当确认全部目标属于 Ollama Cloud 或 TypeSafe 才清除该旧字段。仅确认全为 Ollama Cloud 时显式提交三个协议的地址。筛选模式以明确的平台条件为准，不能从预览第一页或页面勾选项推断整批平台。
 
 ### 关键位置与验证
 
@@ -104,6 +108,7 @@
 - 管理端 `GET /api/v1/admin/ops/account-error-distribution` 按账号和用户侧错误类别返回数量，包含 `accounts[].account_id/account_name/total/categories`。
 - 与错误列表共用筛选解析、SQL 条件和 `MapUserErrorCategory` 分类。统计满足条件的 `ops_error_logs` 记录数，即 `COUNT(*)`，排除没有账号 ID 的记录。
 - 保持客户端可见错误口径，适配上游对该共享口径的后续修订；避免将已恢复成功的上游尝试计入用户报错。当前共享口径包含 `cyber_policy` 的流式 200 错误特例。
+- v0.2.32 把请求阶段的 `claude_safeguard` 和 `cyber_policy` 同归 `cyber`。两者仍受列表的共享状态码条件约束，HTTP 200 特例只适用于 `cyber_policy`。仓库测试 `TestGetAccountErrorBreakdownFiltersRequestIDAndMergesCyberTypes` 覆盖精确 Request ID、分类筛选与合并。
 - 后端按总量降序、同量按账号 ID 升序返回。前端按类别数量合计排序，同量按显示名排序；空账号名回退为 `#账号ID`，未知类别归入 `other`。
 - 使用记录页保留按账号、按错误类别堆叠的“账号报错数量”柱状图，支持加载态、空态、横向滚动、总数提示和中英文文案。
 - 初次加载、应用或重置筛选、刷新时更新图表。请求使用 `view: 'all'`，联动日期、用户、API Key、账号、分组、Request ID、模型、错误阶段、错误类别和状态码。
@@ -148,6 +153,7 @@
 - 任务和通知进度持久化到 PostgreSQL。执行、任务编辑和代理配置修改共用会话级 advisory lock；多 Pod 时由拿锁实例检测其本地 sidecar，避免重复执行。
 - 真实探测配置变更会重置故障周期；仅名称等展示信息修改不重置。缓存通过配置版本及采样 ID 保护整轮结果，质量检测写入保持已有三列采样。
 - 每轮整体最多运行 5 分钟，网络、SMTP 及取消清理有时间上限，重启只补一轮到期任务。保留通知进度与配置版本保护；SMTP 接受后、进度持久化前退出仍可能导致下轮重复邮件。
+- 从 v0.2.32 起，[`wire.go`](../backend/cmd/server/wire.go) 在 `AppLifecycle.StopBackground` 阶段停止 `ProxyTestTaskRunnerService`。重载时旧进程停止扫描并取消在途检测，最终清理等后台任务退出后再关闭 Redis 和数据库。新增工作进程仍使用原有会话锁和到期时间复核。
 
 ### 关键位置与验证
 
@@ -523,6 +529,37 @@
 - 已知 Request ID 的真实查询、刷新后的列设置、图表与错误明细比对、快速筛选/API 故障，以及真实多账号映射/同步草稿操作仍需浏览器验收；在途请求下 SIGTERM、SHUTDOWN_TIMEOUT 与容器终止宽限期仍需部署验收。
 - 上游视频读取桥接默认关闭；若显式启用，多副本部署需为内存暂存的 `/v1/files` 与 `/v1/responses` 保持会话亲和。Anthropic 非流式客户端断开后继续等待并计费的默认上限为 **1800 秒**，`gateway.non_stream_client_disconnect_timeout=0` 可关闭；此等待与本地 Shutdown timeout 分别控制不同流程，需结合部署策略确认。
 - 本轮基线、逐文件补丁保留证据、审计、测试命令/日志/汇总及资源清理证据保存在 `.git/zcldev-upgrade-v0.2.30/`；本文及新增真实数据库回归随 merge 提交维护。
+
+### v0.2.32 合并与定制核对（2026-12-24）
+
+- 从 `https://github.com/Wei-Shaw/sub2api.git` 获取并核对了 annotated tag `v0.2.32`，对象为 `69ce9fee02985b1ca604213b8584bbbc689b5654`，提交为 `998890b2d8841464191cea06a297b27d39adb2f6`。
+- 升级前工作区干净，`zcldev` 位于 `489fa7d457ba02654a93d1b3693d9226c674b86a`。已建立 `backup/zcldev-before-v0.2.32-20261224`，在原分支执行 `git merge --no-ff --no-commit v0.2.32`，验证后创建双亲合并提交。
+- 以共同基线 `v0.2.30` 逐文件比对本地 113 个差异文件和上游 449 个改动文件。双方同时修改 25 个文件，其中 6 个文本冲突。最终本地 84 个文件内容不变，100 个文件的原始定制增删行及顺序不变，这两个数字有重叠。其余定制差异逐项审查，涵盖停服、Wire、前端批量编辑、测试和本文。保留 `.gitignore` 白名单、`go.sum`、Mihomo 部署文档，未恢复已撤销的组级 OpenAI Fast 策略。
+
+| 项目 | 合并处理与行为验证 |
+|---|---|
+| C01 Request ID | `UsageView.vue` 冲突同时保留 `request_id` 和上游分页下界标志。真实输入组件覆盖 trim、翻页、切换用量与错误、排行榜隐藏及图表联动。检查两个错误入口、独立列、默认布局和列设置持久化。PostgreSQL 用含 `%` 和 `_` 的 ID 验证字面等值匹配、区分上游 ID、快速与精确分页。 |
+| C02 关闭等待 | `main.go` 冲突按新停服流程处理。工作进程与 Unix 监督进程共用时长解析，保留排空、WebSocket 等待和蓝绿重载。覆盖毫秒、组合时长、默认值、非法值日志、重载被停服打断及长等待的强制退出预算。Linux 隔离启动安装向导，在 HTTP 请求等待正文时发送 SIGTERM，`250ms`、非法值和空白值对应的请求等待分别为 250 毫秒、5 秒和 5 秒。 |
+| C03 批量映射 | 三种模式、通配符与白名单校验、默认范围保护、锁与 JSONB、逐账号统计、分组失败后保留结果、同步草稿和确认均保留。修正筛选时误用页面勾选平台的问题，追加和仅替换别名不再误清旧名单。Ollama 定价和多协议地址、OpenAI 计费档位和视频开关、无变化时不写 outbox、调度缓存与 revision 测试通过。前端定制回归 139 项通过。 |
+| C04 账号报错统计 | 保留管理员和 Ops 开关、共享筛选与分类、按记录计数、排除空账号、排序及名称回退。PostgreSQL 对照错误明细和图表验证恢复成功的尝试不计入、`cyber_policy` 200 计入、`claude_safeguard` 403 同归 cyber 且其 200 不计入。前端验证日期联动、快速筛选、防旧响应覆盖及失败清空，C01/C04 共 30 项通过。 |
+| C05 Mihomo 与邮件 | `wire.go` 和 `wire_gen.go` 冲突按新生命周期接入任务，重新生成 Wire。验证原节点、业务入口与当前出口独立，原节点位置、1 小时过期、HEAD/204/TLS、任意名称与端口、配置回填、缓存版本、导入导出、定时故障周期和锁。39 项前端及 4 项 PostgreSQL 回归通过。临时测试验证后台停止时取消扫描、重复清理安全。本机模拟 SMTP 返回一次 451，验证仅失败收件人重试、手动检测和测试邮件不改变故障周期、恢复后再故障可重新通知。 |
+
+### v0.2.32 兼容性处理与验证范围
+
+- 其余两处冲突均为测试。`model_protocol_catalog_test.go` 采用上游持锁清理缓存的隔离方式，`ratelimit_service_ollama_429_test.go` 采用上游从已保存的重置时刻增加 1 秒生成不同值的等效写法。三个相关用例各重复 20 次均通过。
+- Windows 静态检查首次报告 7 个仅在 Unix 使用的声明。将私有协议常量、就绪时限和监听器构造函数移到对应的 Unix 文件，协议值不变。最终 golangci-lint v2.14.0 全量检查 0 问题。Wire diff 为空，Ent 隔离重生成的 331 个 Go 文件与工作区一致。
+- 数据库初次同库运行发现指纹种子用例遗留两条批量 outbox 事件，导致代理身份探针用例计数偏高。分库复现定位后，将 `TestBulkUpdateGeneratesDistinctStableCodexFingerprintSeedsPerEligibleRow` 改为测试事务，保留原有断言。使用 PostgreSQL 18.1、Redis 8.4.8 重新运行同一组 40 个顶层用例及套件，含子项 **298 通过、0 失败、0 跳过**，结束时 outbox 与种子测试账号残留均为 0。未运行所有包的 integration 用例。
+- 另有 3 项临时 PostgreSQL 测试通过，含 C01、C04 及带已有数据的升级。按升级前 307 个 SQL 建库并写入中文节点、代理绑定、模型映射、任务和通知进度，再运行新迁移两次，仅新增 `253_group_image_price_8k.sql`。`251_proxy_test_tasks.sql` 文件、应用时间及旧数据均保留。未修改业务数据库。本轮 15 个测试容器及其卷已清理，既有 9 个容器和 9 个卷的集合与最终状态一致。既有 `aperag-es` 启停时间戳变化，本轮未对其执行操作。
+- 前端冻结锁文件安装、lint、类型检查和生产构建通过。全量 Vitest **410 文件、3,507 通过、0 失败、0 跳过**，包括上述 10 个文件的 208 项定制回归。构建仍有浏览器数据、Node 弃用和包大小提示。
+- Windows Go 1.27.5 在 `backend` 运行 `go test -json -p 4 -tags=unit -skip '^(TestCgroupMemoryLimit|TestPgDumperHoldsMigrationLockThroughReaderClose|TestPgDumperReleasesMigrationLockWhenProcessFails|TestPgDumperReportsUnlockFailureAndDiscardsConnection)$' ./...`。63 个测试包通过，含子项 **34,289 通过、0 失败、48 条件跳过**，另 51 个包无测试。跳过涉及外部凭据、独立数据库、Redis、平台和历史数据，未计入通过数。
+- Linux 补验覆盖上述 4 个显式排除项及 C05 实库测试。repository 1,329 项、sysutil 27 项、graceful 11 项、cmd/server 19 项、drain 2 项均通过。Windows 和 Linux 的 amd64 嵌入式构建与 `-version` 均通过，版本为 `0.2.32`。部署检查 6 项、发布工具 Python 测试 12 项、安装和发布脚本语法检查通过。未在 macOS 上运行 Apple container 行为测试。
+- 本地证据保存在 `.git/zcldev-upgrade-v0.2.32/`，包括逐文件比对、首次失败与修复后日志、临时 Go 测试、数据库清理证据与验证汇总。
+
+### v0.2.32 待实机确认
+
+- 真实管理端仍需用实际账号复核列设置刷新、错误明细与图表、多账号编辑和上游同步。混合平台或跨页选择无法确认全部平台时保留旧 `allowed_models`，空映射可能重新使用该名单。需要清理旧名单时按平台单独执行完整白名单替换。
+- 部署前核对容器或 systemd 终止宽限期、真实网关长请求和 WebSocket 排空、多副本启动并发槽清理策略。仅在曾运行已撤销的组级 Fast 中间版本时，另查旧列或触发器是否遗留。新 8K 定价迁移按完整文件名登记。
+- 真实 Mihomo 监听器、控制器和 fallback 切换、原节点位置、真实 SMTP 投递及多 Pod 重启告警仍需按部署文档实测。本轮只使用本机模拟 SMTP，未向外部收件人发信。
 
 ## 以后升级可复用的提示词
 

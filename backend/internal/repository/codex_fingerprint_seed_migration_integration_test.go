@@ -9,7 +9,6 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	dbmigrations "github.com/Wei-Shaw/sub2api/migrations"
 	"github.com/google/uuid"
-	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 )
 
@@ -89,6 +88,8 @@ RETURNING id
 
 func TestBulkUpdateGeneratesDistinctStableCodexFingerprintSeedsPerEligibleRow(t *testing.T) {
 	ctx := context.Background()
+	// Roll back the fixtures and bulk outbox events, whose account IDs live in the payload.
+	tx := testEntTx(t)
 	testName := "bulk-codex-seed-" + uuid.NewString()
 	type fixture struct {
 		name        string
@@ -105,19 +106,15 @@ func TestBulkUpdateGeneratesDistinctStableCodexFingerprintSeedsPerEligibleRow(t 
 	ids := make([]int64, 0, len(fixtures))
 	for _, f := range fixtures {
 		var id int64
-		require.NoError(t, integrationDB.QueryRowContext(ctx, `
+		require.NoError(t, scanSingleRow(ctx, tx, `
 INSERT INTO accounts (name, platform, type, extra)
 VALUES ($1, 'openai', $2, $3::jsonb)
 RETURNING id
-`, f.name, f.accountType, f.extra).Scan(&id))
+`, []any{f.name, f.accountType, f.extra}, &id))
 		ids = append(ids, id)
 	}
-	t.Cleanup(func() {
-		_, _ = integrationDB.ExecContext(context.Background(), `DELETE FROM scheduler_outbox WHERE account_id = ANY($1)`, pq.Array(ids))
-		_, _ = integrationDB.ExecContext(context.Background(), `DELETE FROM accounts WHERE id = ANY($1)`, pq.Array(ids))
-	})
 
-	repo := newAccountRepositoryWithSQL(testEntClient(t), integrationDB, nil)
+	repo := newAccountRepositoryWithSQL(tx.Client(), tx, nil)
 	updates := service.AccountBulkUpdate{
 		Extra: map[string]any{
 			"codex_fingerprint_mode": "session",
@@ -131,7 +128,7 @@ RETURNING id
 	readSeed := func(id int64) string {
 		t.Helper()
 		var seed string
-		require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT COALESCE(extra->>'codex_fingerprint_seed', '') FROM accounts WHERE id = $1`, id).Scan(&seed))
+		require.NoError(t, scanSingleRow(ctx, tx, `SELECT COALESCE(extra->>'codex_fingerprint_seed', '') FROM accounts WHERE id = $1`, []any{id}, &seed))
 		return seed
 	}
 	firstSeeds := []string{readSeed(ids[0]), readSeed(ids[1]), readSeed(ids[2]), readSeed(ids[3])}
