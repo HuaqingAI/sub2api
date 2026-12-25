@@ -195,6 +195,9 @@ func registerAdminAPIKeyRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 func registerOpsRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	ops := admin.Group("/ops")
 	{
+		ops.GET("/openai-quota-forecast/settings", h.Admin.Ops.GetOpenAIQuotaForecastSettings)
+		ops.PUT("/openai-quota-forecast/settings", h.Admin.Ops.UpdateOpenAIQuotaForecastSettings)
+		ops.GET("/openai-quota-forecast", h.Admin.Ops.GetOpenAIQuotaForecast)
 		// Realtime ops signals
 		ops.GET("/concurrency", h.Admin.Ops.GetConcurrencyStats)
 		ops.GET("/user-concurrency", h.Admin.Ops.GetUserConcurrencyStats)

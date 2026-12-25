@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -9,7 +9,8 @@ import Select, { type SelectOption } from '@/components/common/Select.vue'
 import { adminAPI } from '@/api'
 import { opsAPI } from '@/api/admin/ops'
 import type { AlertRule, MetricType, Operator } from '../types'
-import type { OpsSeverity } from '@/api/admin/ops'
+import type { OpsSeverity, QuotaForecastSettings } from '@/api/admin/ops'
+import { openAIPlanTypeLabel } from '@/utils/planType'
 import { formatDateTime } from '../utils/opsFormatters'
 
 const { t } = useI18n()
@@ -25,6 +26,7 @@ async function load() {
   loading.value = true
   try {
     rules.value = await opsAPI.listAlertRules()
+    if (rules.value.some(isForecastRule)) void loadForecastScope()
   } catch (err: any) {
     console.error('[OpsAlertRulesCard] Failed to load rules', err)
     appStore.showError(err?.response?.data?.detail || t('admin.ops.alertRules.loadFailed'))
@@ -48,7 +50,7 @@ const saving = ref(false)
 const editingId = ref<number | null>(null)
 const draft = ref<AlertRule | null>(null)
 
-type MetricGroup = 'system' | 'group' | 'account'
+type MetricGroup = 'system' | 'group' | 'account' | 'forecast'
 
 interface MetricDefinition {
   type: MetricType
@@ -65,6 +67,63 @@ const groupMetricTypes = new Set<MetricType>([
   'group_available_ratio',
   'group_rate_limit_ratio'
 ])
+
+const forecastMetrics = ['openai_quota_buy_count', 'openai_quota_urgent', 'openai_quota_data_issue'] as const
+const isForecastRule = (rule: AlertRule) => forecastMetrics.some(type => type === rule.metric_type)
+const forecastSelected = computed(() => !!draft.value && isForecastRule(draft.value))
+const forecastScope = ref<QuotaForecastSettings | null>(null)
+const scopeLoading = ref(false)
+let scopeRequest: AbortController | undefined
+onUnmounted(() => scopeRequest?.abort())
+
+function mismatchedScope(rule: AlertRule) {
+  return isForecastRule(rule) && forecastScope.value && (
+    rule.filters?.platform !== 'openai' ||
+    rule.filters?.scope_id !== forecastScope.value.scope_id ||
+    parsePositiveInt(rule.filters?.group_id) !== forecastScope.value.group_id
+  )
+}
+
+function bindForecastScope() {
+  const scope = forecastScope.value
+  if (!scope?.scope_id || !draft.value || !forecastSelected.value) return
+  draft.value.filters = { platform: 'openai', scope_id: scope.scope_id }
+  if (scope.group_id) draft.value.filters.group_id = scope.group_id
+}
+
+async function loadForecastScope(bindTo?: AlertRule) {
+  scopeRequest?.abort()
+  const request = new AbortController()
+  scopeRequest = request
+  scopeLoading.value = true
+  forecastScope.value = null
+  try {
+    const scope = await opsAPI.getQuotaForecastSettings({ signal: request.signal })
+    if (request.signal.aborted) return
+    forecastScope.value = scope
+    if (bindTo && draft.value === bindTo) bindForecastScope()
+  } catch {
+    // A missing scope blocks only forecast rules.
+  } finally {
+    if (!request.signal.aborted) scopeLoading.value = false
+  }
+}
+
+function selectMetric(value: string | number | boolean | null) {
+  const rule = draft.value
+  const metric = metricDefinitions.value.find(m => m.type === value)
+  if (!rule || !metric || rule.metric_type === metric.type) return
+  if (isForecastRule(rule) || metric.group === 'forecast') delete rule.filters
+  rule.metric_type = metric.type
+  if (!isForecastRule(rule)) return
+  rule.operator = metric.recommendedOperator
+  rule.threshold = metric.recommendedThreshold
+  rule.window_minutes = rule.sustained_minutes = 1
+  const urgent = metric.type === 'openai_quota_urgent'
+  rule.severity = urgent ? 'P1' : 'P2'
+  rule.cooldown_minutes = urgent ? 60 : 360
+  void loadForecastScope(rule)
+}
 
 function parsePositiveInt(value: unknown): number | null {
   if (value == null) return null
@@ -199,6 +258,15 @@ const metricDefinitions = computed(() => {
       unit: '%'
     },
 
+    ...forecastMetrics.map((type): MetricDefinition => ({
+      type,
+      group: 'forecast',
+      label: t(`admin.ops.alertRules.metrics.${type}`),
+      description: t(`admin.ops.alertRules.metricDescriptions.${type}`),
+      recommendedOperator: type === 'openai_quota_buy_count' ? '>' : '==',
+      recommendedThreshold: type === 'openai_quota_buy_count' ? 0 : 1
+    })),
+
     // Account-level metrics
     {
       type: 'account_rate_limited_count',
@@ -266,7 +334,7 @@ const metricOptions = computed(() => {
     ]
   }
 
-  return [...buildGroup('system'), ...buildGroup('group'), ...buildGroup('account')]
+  return [...buildGroup('system'), ...buildGroup('group'), ...buildGroup('account'), ...buildGroup('forecast')]
 })
 
 const operatorOptions = computed(() => {
@@ -309,6 +377,7 @@ function openCreate() {
 function openEdit(rule: AlertRule) {
   editingId.value = rule.id ?? null
   draft.value = JSON.parse(JSON.stringify(rule))
+  if (isForecastRule(rule)) void loadForecastScope()
   showEditor.value = true
 }
 
@@ -318,6 +387,10 @@ const editorValidation = computed(() => {
   if (!r) return { valid: true, errors }
   if (!r.name || !r.name.trim()) errors.push(t('admin.ops.alertRules.validation.nameRequired'))
   if (!r.metric_type) errors.push(t('admin.ops.alertRules.validation.metricRequired'))
+  if (r.enabled && isForecastRule(r)) {
+    if (!forecastScope.value?.scope_id) errors.push(t(scopeLoading.value ? 'common.loading' : 'admin.ops.forecast.noScope'))
+    else if (mismatchedScope(r)) errors.push(t('admin.ops.forecast.bindingChanged'))
+  }
   if (groupMetricTypes.has(r.metric_type) && !parsePositiveInt(r.filters?.group_id)) {
     errors.push(t('admin.ops.alertRules.validation.groupIdRequired'))
   }
@@ -344,6 +417,9 @@ async function save() {
   }
   saving.value = true
   try {
+    if (forecastSelected.value && draft.value.enabled) {
+      draft.value.window_minutes = draft.value.sustained_minutes = 1
+    }
     if (editingId.value) {
       await opsAPI.updateAlertRule(editingId.value, draft.value)
     } else {
@@ -430,6 +506,7 @@ function cancelDelete() {
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
                 <div class="text-xs font-bold text-gray-900 dark:text-white">{{ row.name }}</div>
+                <p v-if="mismatchedScope(row)" class="text-xs text-amber-600">{{ t('admin.ops.forecast.bindingChanged') }}</p>
                 <div v-if="row.description" class="mt-0.5 line-clamp-2 text-[11px] text-gray-500 dark:text-gray-400">
                   {{ row.description }}
                 </div>
@@ -479,6 +556,7 @@ function cancelDelete() {
             <tr v-for="row in sortedRules" :key="row.id" class="hover:bg-gray-50 dark:hover:bg-dark-700/50">
               <td class="px-4 py-3">
                 <div class="text-xs font-bold text-gray-900 dark:text-white">{{ row.name }}</div>
+                <p v-if="mismatchedScope(row)" class="text-xs text-amber-600">{{ t('admin.ops.forecast.bindingChanged') }}</p>
                 <div v-if="row.description" class="mt-0.5 line-clamp-2 text-[11px] text-gray-500 dark:text-gray-400">
                   {{ row.description }}
                 </div>
@@ -534,7 +612,7 @@ function cancelDelete() {
 
           <div>
             <label class="input-label">{{ t('admin.ops.alertRules.form.metric') }}</label>
-            <Select v-model="draft!.metric_type" :options="metricOptions" />
+            <Select :model-value="draft!.metric_type" :options="metricOptions" @update:model-value="selectMetric" />
             <div v-if="selectedMetricDefinition" class="mt-1 space-y-0.5 text-xs text-gray-500 dark:text-gray-400">
               <p>{{ selectedMetricDefinition.description }}</p>
               <p>
@@ -554,7 +632,20 @@ function cancelDelete() {
             <Select v-model="draft!.operator" :options="operatorOptions" />
           </div>
 
-          <div class="md:col-span-2">
+          <div v-if="forecastSelected" class="rounded-xl bg-gray-50 p-3 text-xs dark:bg-dark-700 md:col-span-2">
+            <p v-if="forecastScope">
+              {{ t('admin.ops.forecast.title') }} · {{ openAIPlanTypeLabel(forecastScope.plan_key) }}
+              · {{ forecastScope.group_id ? t('admin.ops.forecast.group', { id: forecastScope.group_id }) : t('admin.ops.alertRules.form.allGroups') }}
+              · {{ t('admin.ops.forecast.ruleHint') }}
+            </p>
+            <button v-if="draft && mismatchedScope(draft)" class="btn btn-sm btn-secondary mt-2" @click="bindForecastScope">
+              {{ t('admin.ops.forecast.rebind') }}
+            </button>
+            <button v-else-if="!forecastScope && !scopeLoading" class="btn btn-sm btn-secondary" @click="loadForecastScope(editingId ? undefined : draft ?? undefined)">
+              {{ t('common.refresh') }}
+            </button>
+          </div>
+          <div v-else class="md:col-span-2">
             <label class="input-label">
               {{ t('admin.ops.alertRules.form.groupId') }}
               <span v-if="isGroupMetricSelected" class="ml-1 text-red-500">*</span>
@@ -583,12 +674,12 @@ function cancelDelete() {
 
           <div>
             <label class="input-label">{{ t('admin.ops.alertRules.form.window') }}</label>
-            <Select v-model="draft!.window_minutes" :options="windowOptions" />
+            <Select v-model="draft!.window_minutes" :options="windowOptions" :disabled="forecastSelected" />
           </div>
 
           <div>
             <label class="input-label">{{ t('admin.ops.alertRules.form.sustained') }}</label>
-            <input v-model.number="draft!.sustained_minutes" class="input" type="number" min="1" max="1440" />
+            <input v-model.number="draft!.sustained_minutes" class="input" type="number" min="1" max="1440" :disabled="forecastSelected" />
           </div>
 
           <div>

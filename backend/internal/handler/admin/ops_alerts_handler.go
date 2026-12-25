@@ -33,6 +33,9 @@ var validOpsAlertMetricTypes = []string{
 	"overload_account_count",
 	"proxy_expired_count",
 	"proxy_expiring_soon_count",
+	"openai_quota_buy_count",
+	"openai_quota_urgent",
+	"openai_quota_data_issue",
 }
 
 var validOpsAlertMetricTypeSet = func() map[string]struct{} {

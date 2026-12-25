@@ -775,6 +775,7 @@ func ProvideOpsService(
 	settingService *SettingService,
 	authCacheInvalidationWorker *AuthCacheInvalidationWorker,
 	apiKeyService *APIKeyService,
+	quotaForecast *OpenAIQuotaForecastService,
 ) *OpsService {
 	svc := NewOpsService(
 		opsRepo,
@@ -797,8 +798,24 @@ func ProvideOpsService(
 	}
 	svc.authCacheInvalidationWorker = authCacheInvalidationWorker
 	svc.apiKeyService = apiKeyService
+	svc.quotaForecast = quotaForecast
 	svc.StartRuntimeSettingsRefresh(context.Background())
 	return svc
+}
+
+func ProvideOpenAIQuotaForecastJob(
+	forecast *OpenAIQuotaForecastService,
+	ops *OpsService,
+	accounts AccountRepository,
+	settings *SettingService,
+	opsRepo OpsRepository,
+	lockCache LeaderLockCache,
+	db *sql.DB,
+	cfg *config.Config,
+) *OpenAIQuotaForecastJob {
+	job := NewOpenAIQuotaForecastJob(forecast, ops, accounts, settings, opsRepo, lockCache, db, cfg)
+	job.Start()
+	return job
 }
 
 // ProvideOpsIngressRejectAggregator starts the bounded security aggregation
@@ -954,6 +971,8 @@ var ProviderSet = wire.NewSet(
 	ProvideOpsAlertEvaluatorService,
 	ProvideOpsCleanupService,
 	ProvideOpsScheduledReportService,
+	NewOpenAIQuotaForecastService,
+	ProvideOpenAIQuotaForecastJob,
 	NewEmailService,
 	NewNotificationEmailService,
 	ProvideEmailQueueService,

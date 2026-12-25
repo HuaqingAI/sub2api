@@ -202,6 +202,7 @@ func (s *OpsAlertEvaluatorService) evaluateOnce(interval time.Duration) {
 
 	now := time.Now().UTC()
 	safeEnd := now.Truncate(time.Minute)
+	ctx = withQuotaForecastAlertCache(ctx)
 	if safeEnd.IsZero() {
 		safeEnd = now
 	}
@@ -226,7 +227,14 @@ func (s *OpsAlertEvaluatorService) evaluateOnce(interval time.Duration) {
 		windowStart := safeEnd.Add(-time.Duration(windowMinutes) * time.Minute)
 		windowEnd := safeEnd
 
-		metricValue, ok := s.computeRuleMetric(ctx, rule, systemMetrics, windowStart, windowEnd, scopePlatform, scopeGroupID)
+		var metricValue float64
+		var ok bool
+		var forecastDescription string
+		if isQuotaForecastMetric(rule.MetricType) && s.opsService != nil {
+			metricValue, ok, forecastDescription = s.opsService.quotaForecastRuleMetric(ctx, rule, now)
+		} else {
+			metricValue, ok = s.computeRuleMetric(ctx, rule, systemMetrics, windowStart, windowEnd, scopePlatform, scopeGroupID)
+		}
 		if !ok {
 			s.resetRuleState(rule.ID, now)
 			continue
@@ -234,7 +242,7 @@ func (s *OpsAlertEvaluatorService) evaluateOnce(interval time.Duration) {
 		rulesEvaluated++
 
 		breachedNow := compareMetric(metricValue, rule.Operator, rule.Threshold)
-		required := requiredSustainedBreaches(rule.SustainedMinutes, interval)
+		required := requiredOpsAlertBreaches(rule, interval)
 		consecutive := s.updateRuleBreaches(rule.ID, now, interval, breachedNow)
 
 		activeEvent, err := s.opsRepo.GetActiveAlertEvent(ctx, rule.ID)
@@ -284,6 +292,10 @@ func (s *OpsAlertEvaluatorService) evaluateOnce(interval time.Duration) {
 				CreatedAt:      now,
 			}
 
+			if isQuotaForecastMetric(rule.MetricType) {
+				firedEvent.Description = forecastDescription
+				firedEvent.Dimensions["scope_id"] = rule.Filters["scope_id"]
+			}
 			created, err := s.opsRepo.CreateAlertEvent(ctx, firedEvent)
 			if err != nil {
 				logger.LegacyPrintf("service.ops_alert_evaluator", "[OpsAlertEvaluator] create event failed (rule=%d): %v", rule.ID, err)
@@ -443,6 +455,13 @@ func (s *OpsAlertEvaluatorService) computeRuleMetric(
 ) (float64, bool) {
 	if rule == nil {
 		return 0, false
+	}
+	if isQuotaForecastMetric(rule.MetricType) {
+		if s == nil || s.opsService == nil {
+			return 0, false
+		}
+		value, ok, _ := s.opsService.quotaForecastRuleMetric(ctx, rule, time.Now().UTC())
+		return value, ok
 	}
 	switch strings.TrimSpace(rule.MetricType) {
 	case "cpu_usage_percent":

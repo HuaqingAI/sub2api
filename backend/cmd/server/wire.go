@@ -106,6 +106,7 @@ func provideCleanup(
 	opsAlertEvaluator *service.OpsAlertEvaluatorService,
 	opsCleanup *service.OpsCleanupService,
 	opsScheduledReport *service.OpsScheduledReportService,
+	quotaForecastJob *service.OpenAIQuotaForecastJob,
 	opsSystemLogSink *service.OpsSystemLogSink,
 	opsService *service.OpsService,
 	opsIngressReject *service.OpsIngressRejectAggregator,
@@ -161,6 +162,7 @@ func provideCleanup(
 		opsAlertEvaluator,
 		opsCleanup,
 		opsScheduledReport,
+		quotaForecastJob,
 		opsSystemLogSink,
 		opsService,
 		opsIngressReject,
@@ -218,6 +220,7 @@ func provideAppLifecycle(
 	opsAlertEvaluator *service.OpsAlertEvaluatorService,
 	opsCleanup *service.OpsCleanupService,
 	opsScheduledReport *service.OpsScheduledReportService,
+	quotaForecastJob *service.OpenAIQuotaForecastJob,
 	opsSystemLogSink *service.OpsSystemLogSink,
 	opsService *service.OpsService,
 	opsIngressReject *service.OpsIngressRejectAggregator,
@@ -290,6 +293,12 @@ func provideAppLifecycle(
 	// Background schedulers & queue consumers that should stop as soon as a
 	// retiring worker begins draining (guarded by bgStopOnce so they never run twice).
 	backgroundSteps := []cleanupStep{
+		{"OpenAIQuotaForecastJob", func() error {
+			if quotaForecastJob != nil {
+				quotaForecastJob.Stop()
+			}
+			return nil
+		}},
 		{"OpenAIQuotaAutoResetService", func() error {
 			if openAIAutoReset != nil {
 				openAIAutoReset.Stop()

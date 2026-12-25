@@ -30,7 +30,7 @@
         @update:group="onGroupChange"
         @update:query-mode="onQueryModeChange"
         @update:custom-time-range="onCustomTimeRangeChange"
-        @refresh="fetchData"
+        @refresh="refreshManually"
         @open-request-details="handleOpenRequestDetails"
         @open-error-details="openErrorDetails"
         @open-settings="showSettingsDialog = true"
@@ -83,6 +83,15 @@
           @open-upstream-errors="openErrorDetails('upstream')"
         />
       </div>
+
+      <OpsQuotaForecastCard
+        v-if="opsEnabled && (!platform || platform === 'openai') && hasLoadedOnce"
+        :group-id="groupId"
+        :refresh-token="dashboardRefreshToken"
+        :manual-refresh-token="manualRefreshToken"
+        :fullscreen="isFullscreen"
+        @open-rules="showAlertRulesCard = true"
+      />
 
       <!-- Row: Token Stats -->
       <div v-if="opsEnabled && showOpenAITokenStats && !(loading && !hasLoadedOnce)" class="grid grid-cols-1 gap-6">
@@ -169,6 +178,7 @@ import OpsThroughputTrendChart from './components/OpsThroughputTrendChart.vue'
 import OpsSwitchRateTrendChart from './components/OpsSwitchRateTrendChart.vue'
 import OpsAlertEventsCard from './components/OpsAlertEventsCard.vue'
 import OpsOpenAITokenStatsCard from './components/OpsOpenAITokenStatsCard.vue'
+import OpsQuotaForecastCard from './components/OpsQuotaForecastCard.vue'
 import OpsSystemLogTable from './components/OpsSystemLogTable.vue'
 import OpsRequestDetailsModal, { type OpsRequestDetailsPreset } from './components/OpsRequestDetailsModal.vue'
 import OpsSettingsDialog from './components/OpsSettingsDialog.vue'
@@ -400,6 +410,12 @@ const autoRefreshCountdown = ref(0)
 
 // Used to trigger child component refreshes in a single shared cadence.
 const dashboardRefreshToken = ref(0)
+const manualRefreshToken = ref(0)
+
+function refreshManually() {
+  manualRefreshToken.value++
+  void fetchData()
+}
 
 // Countdown timer (drives auto refresh; updates every second)
 const { pause: pauseCountdown, resume: resumeCountdown } = useIntervalFn(

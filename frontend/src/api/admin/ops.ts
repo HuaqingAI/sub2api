@@ -699,6 +699,9 @@ export type MetricType =
   | 'account_error_ratio'
   | 'account_temp_unscheduled_count'
   | 'overload_account_count'
+  | 'openai_quota_buy_count'
+  | 'openai_quota_urgent'
+  | 'openai_quota_data_issue'
 export type Operator = '>' | '>=' | '<' | '<=' | '==' | '!='
 
 export interface AlertRule {
@@ -1227,6 +1230,142 @@ export async function listRequestDetails(params: OpsRequestDetailsParams): Promi
   return data
 }
 
+// OpenAI quota forecast
+export interface QuotaForecastPolicy {
+  mode: 'off' | 'observe' | 'live'
+  group_id: number | null
+  plan_key: 'pro' | 'prolite' | 'promax' | 'plus'
+  lead_hours: number
+  safety_percent: number
+  new_account_limit_pp: number
+}
+
+export interface QuotaForecastSettings extends QuotaForecastPolicy {
+  readonly scope_id: string
+  readonly policy_id: string
+  readonly updated_at: string
+}
+
+export interface QuotaForecastHour {
+  start_at: string
+  end_at: string
+  base_demand_pp: number
+  buffered_demand_pp: number
+  base_balance_pp: number
+  buffered_balance_pp: number
+  base_gap_pp: number
+  buffered_gap_pp: number
+  pending_pp: number
+  reset_count: number
+  expiry_count: number
+}
+
+export interface QuotaForecastGap {
+  scenario: 'base' | 'buffered' | 'blocked' | 'short' | 'pre_arrival'
+  reason: string
+  start_at: string
+  end_at: string
+  unserved_pp: number
+}
+
+interface QuotaForecastWindow {
+  used_pp: number | null
+  limit_pp: number
+  reset_at: string | null
+  observed_at: string | null
+  issue?: string
+}
+
+export interface QuotaForecastAccount {
+  account_id: number
+  shared: boolean
+  status: string
+  observed_at: string | null
+  resume_at: string | null
+  end_at: string | null
+  five_hour: QuotaForecastWindow
+  seven_day: QuotaForecastWindow
+  remaining_pp: number | null
+  daily_budget_pp: number | null
+  estimated_limit_at: string | null
+  short_limit_at: string | null
+  outlook: string
+}
+
+interface QuotaForecastScenario {
+  first_gap_at: string | null
+  unserved_pp: number
+  longest_gap_hours: number
+  recommended_accounts: number | null
+}
+
+export interface QuotaForecastReport {
+  state: 'off' | 'empty' | 'warming_up' | 'insufficient' | 'ready' | 'stale'
+  mode: QuotaForecastPolicy['mode']
+  scope_id: string
+  policy_id: string
+  as_of: string
+  generated_at: string
+  valid_until: string
+  scope: { group_id: number | null; plan_key: string; account_count: number; shared_count: number; unknown_plan_count: number }
+  quality: {
+    confidence: string
+    coverage_24h: number | null
+    snapshot_coverage: number | null
+    unknown_count: number
+    stale_count: number
+    short_unknown_count: number
+    valid_hours_6: number
+    valid_hours_24: number
+    last_observed_at: string | null
+  }
+  supply: {
+    available_pp: number
+    pending_pp: number
+    available_count: number
+    resets_24h: number
+    no_supply: boolean
+    new_account_limit_pp: number
+  }
+  demand_pp_per_hour: Record<'h6' | 'h24' | 'h72' | 'h168', number | null>
+  base: QuotaForecastScenario
+  buffered: QuotaForecastScenario
+  decision: {
+    action: 'none' | 'reserve' | 'buy' | 'urgent' | 'review'
+    recommended_accounts: number | null
+    min_accounts?: number
+    max_accounts?: number
+    order_by: string | null
+    pre_arrival_gap_pp: number
+    reason_codes: string[] | null
+  }
+  short_risk: boolean
+  blocked_risk: boolean
+  timeline?: QuotaForecastHour[]
+  gaps?: QuotaForecastGap[]
+  accounts?: QuotaForecastAccount[]
+}
+
+const forecastURL = '/admin/ops/openai-quota-forecast'
+
+export async function getQuotaForecast(detail = false, options?: OpsRequestOptions): Promise<QuotaForecastReport> {
+  const { data } = await apiClient.get<QuotaForecastReport>(forecastURL, {
+    params: detail ? { detail: 1 } : undefined,
+    signal: options?.signal
+  })
+  return data
+}
+
+export async function getQuotaForecastSettings(options?: OpsRequestOptions): Promise<QuotaForecastSettings> {
+  const { data } = await apiClient.get<QuotaForecastSettings>(forecastURL + '/settings', { signal: options?.signal })
+  return data
+}
+
+export async function updateQuotaForecastSettings(policy: QuotaForecastPolicy): Promise<QuotaForecastSettings> {
+  const { data } = await apiClient.put<QuotaForecastSettings>(forecastURL + '/settings', policy)
+  return data
+}
+
 // Alert rules
 export async function listAlertRules(): Promise<AlertRule[]> {
   const { data } = await apiClient.get<AlertRule[]>('/admin/ops/alert-rules')
@@ -1368,6 +1507,9 @@ export const opsAPI = {
   getErrorTrend,
   getErrorDistribution,
   getOpenAITokenStats,
+  getQuotaForecast,
+  getQuotaForecastSettings,
+  updateQuotaForecastSettings,
   getConcurrencyStats,
   getUserConcurrencyStats,
   getAccountAvailabilityStats,

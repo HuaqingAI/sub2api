@@ -356,6 +356,10 @@ func (s *OpsCleanupService) runCleanupOnce(ctx context.Context) (opsCleanupDelet
 			logger.LegacyPrintf("service.ops_cleanup", "[OpsCleanup] channel monitor maintenance failed: %v", err)
 		}
 	}
+	// Forecast history has its own fixed retention, independent of log settings.
+	if _, err := opsCleanupRunOne(ctx, s.db, false, now.AddDate(0, 0, -30), "ops_openai_quota_forecast_runs", "bucket_at", false, opsCleanupBatchSize); err != nil {
+		logger.LegacyPrintf("service.ops_cleanup", "[OpsCleanup] quota forecast maintenance failed: %v", err)
+	}
 
 	return out, nil
 }
