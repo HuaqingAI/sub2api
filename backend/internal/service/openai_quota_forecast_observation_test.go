@@ -30,6 +30,115 @@ func forecastSourceAccount(id int64, now time.Time) Account {
 	}
 }
 
+func forecastZeroShortWindowAccount(id int64, now time.Time) Account {
+	a := forecastSourceAccount(id, now)
+	a.Extra["codex_5h_used_percent"] = float64(0)
+	a.Extra["codex_5h_window_minutes"] = 0
+	a.Extra["codex_5h_reset_after_seconds"] = int64(0)
+	a.Extra["codex_5h_reset_at"] = now.In(time.FixedZone("UTC+8", 8*3600)).Format(time.RFC3339)
+	return a
+}
+
+func TestQuotaForecastShortWindowNotProvided(t *testing.T) {
+	now, cfg := quotaForecastExample()
+	read := func(a Account) QuotaForecastObservation {
+		return BuildQuotaForecastObservations([]Account{a}, cfg, nil, OpsOpenAIAccountQuotaAutoPauseSettings{}, now, nil)[0]
+	}
+	a := forecastZeroShortWindowAccount(1, now)
+	for range 2 {
+		o := read(a)
+		require.Equal(t, "active", o.Status)
+		require.Nil(t, o.ResumeAt)
+		require.True(t, o.SevenDay.valid())
+		require.Equal(t, "not_provided", o.FiveHour.Issue)
+		require.Equal(t, now, *o.FiveHour.ObservedAt)
+		require.Nil(t, o.FiveHour.UsedPP)
+		require.Nil(t, o.FiveHour.ResetAt)
+		require.Nil(t, o.FiveHour.ResetAfterSeconds)
+		require.False(t, o.FiveHour.valid())
+		require.Zero(t, o.FiveHour.remaining())
+		delete(a.Extra, "codex_5h_reset_at")
+	}
+	// A zero usage reading from a real window is still valid.
+	a.Extra["codex_5h_window_minutes"] = 300
+	a.Extra["codex_5h_reset_after_seconds"] = 18000
+	f := read(a).FiveHour
+	require.True(t, f.valid())
+	require.Zero(t, *f.UsedPP)
+	require.Equal(t, 100.0, f.remaining())
+
+	for _, tc := range []struct {
+		key   string
+		value any
+	}{
+		{"codex_5h_used_percent", 1},
+		{"codex_5h_used_percent", "0"},
+		{"codex_5h_window_minutes", 120},
+		{"codex_5h_window_minutes", "0"},
+		{"codex_5h_reset_after_seconds", "0"},
+		{"codex_5h_reset_after_seconds", 1},
+		{"codex_5h_reset_after_seconds", -1},
+		{"codex_5h_reset_after_seconds", nil},
+		{"codex_5h_reset_at", nil},
+		{"codex_5h_reset_at", "bad"},
+		{"codex_5h_reset_at", now.Add(time.Second).Format(time.RFC3339)},
+		{"codex_usage_updated_at", nil},
+		{"codex_usage_updated_at", "bad"},
+	} {
+		bad := forecastZeroShortWindowAccount(1, now)
+		bad.Extra[tc.key] = tc.value
+		require.Equal(t, "invalid", read(bad).FiveHour.Issue, "%s=%v", tc.key, tc.value)
+	}
+	future := forecastZeroShortWindowAccount(1, now.Add(time.Second))
+	require.Equal(t, "invalid", read(future).FiveHour.Issue)
+	a = forecastZeroShortWindowAccount(1, now)
+	for _, field := range []string{"used_percent", "window_minutes", "reset_after_seconds", "reset_at"} {
+		a.Extra["codex_7d_"+field] = a.Extra["codex_5h_"+field]
+	}
+	require.Equal(t, "invalid", read(a).SevenDay.Issue)
+}
+
+func TestQuotaForecastUnavailableShortWindowPreservesWeeklyDecision(t *testing.T) {
+	now, cfg := quotaForecastExample()
+	history, obs := forecastFixture(now, 2, 24, .5)
+	setShort := func(rows []QuotaForecastObservation, unavailable bool) {
+		for i := range rows {
+			o := &rows[i]
+			at := *o.ObservedAt
+			a := forecastZeroShortWindowAccount(o.AccountID, at)
+			if !unavailable {
+				reset := now.Add(time.Hour)
+				for reset.Sub(at) > 5*time.Hour {
+					reset = reset.Add(-5 * time.Hour)
+				}
+				a.Extra["codex_5h_window_minutes"] = 300
+				a.Extra["codex_5h_reset_after_seconds"] = int(reset.Sub(at).Seconds())
+				a.Extra["codex_5h_reset_at"] = reset.Format(time.RFC3339)
+			}
+			o.FiveHour = forecastWindow(a.Extra, "5h", 100, at, &at, QuotaForecastWindow{})
+		}
+	}
+	report := func(unavailable bool) *QuotaForecastReport {
+		for _, run := range history {
+			setShort(run.Observations, unavailable)
+		}
+		setShort(obs, unavailable)
+		return BuildQuotaForecast(cfg, now, history, obs, time.UTC)
+	}
+	control := report(false)
+	require.Zero(t, control.Quality.ShortUnknownCount)
+	require.Equal(t, "buy", control.Decision.Action)
+	r := report(true)
+	require.Equal(t, 2, r.Quality.ShortUnknownCount)
+	require.Zero(t, r.Quality.UnknownCount)
+	require.False(t, r.ShortRisk)
+	require.Equal(t, 24, r.Quality.ValidHours24)
+	require.Equal(t, 6, r.Quality.ValidHours6)
+	require.Equal(t, control.DemandPPPerHour, r.DemandPPPerHour)
+	require.Equal(t, control.Supply, r.Supply)
+	require.Equal(t, control.Decision, r.Decision)
+}
+
 func TestQuotaForecastBudgetAndLimits(t *testing.T) {
 	now, cfg := quotaForecastExample()
 	a := forecastSourceAccount(1, now)

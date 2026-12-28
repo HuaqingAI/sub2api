@@ -212,6 +212,34 @@ func (c *QuotaForecastCollector) build(a *Account, plan string) QuotaForecastObs
 	return o
 }
 
+// Some snapshots contain a zero-length short window with a zero countdown.
+// This provides no short-window balance. A real 300-minute window at 0% still
+// carries a usable reading and must go through normal validation.
+func forecastShortWindowNotProvided(extra map[string]any, now time.Time, observed *time.Time) bool {
+	if observed == nil || observed.IsZero() || observed.After(now) {
+		return false
+	}
+	for _, key := range []string{"codex_5h_used_percent", "codex_5h_window_minutes", "codex_5h_reset_after_seconds"} {
+		// Require explicit numeric zeros, without the legacy string coercion.
+		if _, isString := extra[key].(string); isString {
+			return false
+		}
+		if v, ok := resolveAccountExtraNumber(extra, key); !ok || v != 0 {
+			return false
+		}
+	}
+	raw, exists := extra["codex_5h_reset_at"]
+	if !exists {
+		return true
+	}
+	s, ok := raw.(string)
+	if !ok {
+		return false
+	}
+	reset, err := parseTime(s)
+	return err == nil && reset.Equal(*observed)
+}
+
 // An unchanged absolute reset and countdown with only the shared clock advancing
 // is not a new observation. Validate the countdown against the confirmed clock.
 func forecastWindow(extra map[string]any, key string, limit float64, now time.Time, observed *time.Time, prev QuotaForecastWindow) QuotaForecastWindow {
@@ -227,6 +255,10 @@ func forecastWindow(extra map[string]any, key string, limit float64, now time.Ti
 		if extra[prefix+"used_percent"] == nil {
 			w.Issue = "missing"
 		}
+		return w
+	}
+	if key == "5h" && used == 0 && forecastShortWindowNotProvided(extra, now, observed) {
+		w.Issue = "not_provided"
 		return w
 	}
 	w.UsedPP = &used

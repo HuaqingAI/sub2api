@@ -4,6 +4,7 @@ import { createI18n } from 'vue-i18n'
 import zh from '@/i18n/locales/zh/admin/ops'
 import OpsQuotaForecastCard from '../OpsQuotaForecastCard.vue'
 import OpsQuotaForecastDetails from '../OpsQuotaForecastDetails.vue'
+import OpsQuotaForecastDiagnostics from '../OpsQuotaForecastDiagnostics.vue'
 import OpsQuotaForecastSettings from '../OpsQuotaForecastSettings.vue'
 
 const { getQuotaForecast, getQuotaForecastSettings, updateQuotaForecastSettings, getQuotaForecastDiagnostics, copyToClipboard } = vi.hoisted(() => ({
@@ -154,6 +155,54 @@ describe('OpenAI quota forecast', () => {
     await flushPromises()
     expect(wrapper.get('[data-test="count"]').text()).toContain('0')
     expect(wrapper.text()).toContain('到货前缺口 4.40 pp')
+  })
+
+  it('distinguishes a missing 5h window from a real zero, retaining raw data and prior invalid samples', async () => {
+    const unavailable = { used_pp: null, limit_pp: 100, observed_at: summary.as_of, reset_at: null, reset_after_seconds: null, issue: 'not_provided' }
+    const validZero = { ...unavailable, used_pp: 0, reset_at: '2026-12-25T10:00:00Z', reset_after_seconds: 7200, issue: '' }
+    const account = { status: 'active', remaining_pp: 64, seven_day: { used_pp: 36, limit_pp: 100 } }
+    getQuotaForecast.mockResolvedValueOnce(summary).mockResolvedValueOnce({
+      ...summary, quality: { ...summary.quality, short_unknown_count: 1 },
+      accounts: [{ ...account, account_id: 39, five_hour: unavailable }, { ...account, account_id: 40, five_hour: validZero }]
+    })
+    const zero = { type: 'number', value: '0' }
+    const source = diagnostics.accounts[0]
+    const missing = {
+      raw: { used_percent: zero, window_minutes: zero, reset_after_seconds: zero, reset_at: source.raw_updated_at },
+      current: unavailable,
+      stats: { ...diagnosticWindow.stats, valid_samples: 0, trend_pairs: 0 },
+      codes: ['WINDOW_NOT_PROVIDED', 'NO_VALID_SAMPLES']
+    }
+    getQuotaForecastDiagnostics.mockResolvedValueOnce({
+      ...diagnostics,
+      accounts: [
+        { ...source, five_hour: missing, samples: [{ ...source.samples[0], five_hour: { ...unavailable, issue: 'invalid' } }] },
+        { ...source, account_id: 40, five_hour: { ...diagnosticWindow, raw: { ...diagnosticWindow.raw, window_minutes: { type: 'number', value: '300' } }, current: validZero, codes: [] } }
+      ]
+    })
+    const wrapper = renderCard()
+    await flushPromises()
+    await wrapper.get('[data-test="expand"]').trigger('click')
+    await flushPromises()
+    const detail = wrapper.getComponent(OpsQuotaForecastDetails)
+    const rows = detail.findAll('tbody tr')
+    expect(rows[0].findAll('td')[3].text()).toBe('未提供有效窗口信息')
+    expect(rows[0].findAll('td')[2].text()).toContain('36.00% / 100%')
+    expect(rows[1].findAll('td')[3].text()).toContain('0.00% / 100%')
+    expect(detail.text()).toContain('5h 风险未知')
+    await wrapper.get('[data-test="diagnostics"]').trigger('click')
+    await flushPromises()
+    const [missingRow, validRow] = wrapper.getComponent(OpsQuotaForecastDiagnostics).findAll('section')
+      .map(section => section.get('table tbody tr:last-child'))
+    expect(missingRow.findAll('td').slice(0, 3).map(cell => cell.text())).toEqual(['0', '0', '0'])
+    expect(missingRow.text()).toContain('未提供有效窗口信息')
+    expect(validRow.text()).toContain('300')
+    expect(validRow.text()).toContain('通过')
+    expect(wrapper.text()).toContain('未提供有效的 5h 窗口信息，短期风险未知')
+    expect(wrapper.text()).toContain('有效样本 0/100')
+    expect(wrapper.get('details').text()).toContain('读数无效')
+    await wrapper.get('[data-test="diagnostics-copy"]').trigger('click')
+    expect(JSON.parse(copyToClipboard.mock.calls[0][0]).accounts[0].five_hour).toEqual(missing)
   })
 
   it('renders the 48h and 7d chart and sorts unknown weekly data ahead of healthy accounts', async () => {

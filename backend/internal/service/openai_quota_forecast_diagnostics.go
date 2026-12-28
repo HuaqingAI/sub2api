@@ -251,7 +251,7 @@ func forecastDiagnosticReading(w QuotaForecastWindow) QuotaForecastDiagnosticRea
 		ResetAfterSeconds: w.ResetAfterSeconds, Issue: w.Issue,
 	}
 	switch out.Issue {
-	case "", "invalid", "missing", "future", "pending_reset", "stale", "window_conflict":
+	case "", "invalid", "missing", "not_provided", "future", "pending_reset", "stale", "window_conflict":
 	default:
 		out.Issue = "invalid"
 	}
@@ -280,6 +280,8 @@ func forecastDiagnosticWindow(extra map[string]any, key string, w QuotaForecastW
 	minutes, ok := resolveAccountExtraNumber(extra, prefix+"window_minutes")
 	switch {
 	case w.Issue == "":
+	case w.Issue == "not_provided":
+		out.Codes = append(out.Codes, "WINDOW_NOT_PROVIDED")
 	case w.UsedPP == nil:
 		if extra[prefix+"used_percent"] != nil {
 			out.Codes = append(out.Codes, "USED_PERCENT_INVALID")

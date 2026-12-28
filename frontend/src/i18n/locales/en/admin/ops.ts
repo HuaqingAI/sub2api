@@ -12,6 +12,7 @@ export default {
           source: 'Local source updated',
           window: 'Window',
           minutes: 'Raw minutes',
+          rawUsed: 'Raw usage field',
           used: 'Used (%)',
           seconds: 'Seconds to reset',
           reset: 'Raw reset time',
@@ -25,6 +26,7 @@ export default {
           resolved: 'Resolved reset time',
           copy: 'Copy redacted JSON',
           codes: {
+            WINDOW_NOT_PROVIDED: 'No usable 5h window information was provided. Short-term risk is unknown. The 7d trend is calculated separately.',
             WINDOW_MINUTES_INVALID: 'Invalid window length',
             RESET_AFTER_INVALID: 'Invalid countdown',
             USED_PERCENT_INVALID: 'Invalid used percentage',
@@ -144,6 +146,7 @@ export default {
           expiry_first: 'Expiry expected first'
         },
         issue: {
+          not_provided: 'No usable window information provided',
           missing: 'Not observed',
           invalid: 'Invalid reading',
           stale: 'Outdated reading',

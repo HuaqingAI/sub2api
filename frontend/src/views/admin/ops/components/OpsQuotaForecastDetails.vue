@@ -152,16 +152,21 @@ const options = computed<ChartOptions<'line'>>(() => ({
               <p v-if="account.outlook" class="mt-1 text-gray-500 dark:text-gray-400">{{ t('admin.ops.forecast.outlook.' + account.outlook) }}</p>
             </td>
             <td v-for="w in windows" :key="w" class="p-3">
-              {{ account[w].used_pp == null ? '—' : number(account[w].used_pp) + '%' }} / {{ account[w].limit_pp }}%
-              <div class="mt-1 text-gray-500 dark:text-gray-400">{{ time(account[w].reset_at) }}</div>
-              <div v-if="account[w].issue" class="text-amber-600 dark:text-amber-400">{{ t('admin.ops.forecast.issue.' + account[w].issue) }}</div>
+              <span v-if="account[w].issue === 'not_provided'" class="text-gray-500 dark:text-gray-400">
+                {{ t('admin.ops.forecast.issue.not_provided') }}
+              </span>
+              <template v-else>
+                {{ account[w].used_pp == null ? '—' : number(account[w].used_pp) + '%' }} / {{ account[w].limit_pp }}%
+                <div class="mt-1 text-gray-500 dark:text-gray-400">{{ time(account[w].reset_at) }}</div>
+                <div v-if="account[w].issue" class="text-amber-600 dark:text-amber-400">{{ t('admin.ops.forecast.issue.' + account[w].issue) }}</div>
+              </template>
             </td>
             <td class="p-3">{{ number(account.remaining_pp) }} / {{ number(account.daily_budget_pp) }}</td>
             <td class="p-3">{{ time(account.estimated_limit_at) }}<p class="mt-1">{{ time(account.short_limit_at) }}</p></td>
             <td class="p-3">{{ time(account.resume_at) }}<p class="mt-1">{{ time(account.end_at) }}</p></td>
             <td class="p-3">
               {{ time(account.seven_day.observed_at) }}
-              <p class="mt-1">{{ time(account.five_hour.observed_at) }}</p>
+              <p class="mt-1">{{ account.five_hour.issue === 'not_provided' ? '—' : time(account.five_hour.observed_at) }}</p>
             </td>
           </tr>
         </tbody>

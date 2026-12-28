@@ -489,6 +489,11 @@ func (s *OpenAIQuotaService) resetCredit(ctx context.Context, accountID int64, c
 			if err != nil {
 				return nil, fmt.Errorf("recheck automatic reset configuration: %w", err)
 			}
+			if guard, ok := callCtx.Value(openAIAutoResetGuardKey{}).(openAIAutoResetGuard); ok {
+				if err := guard(account); err != nil {
+					return nil, err
+				}
+			}
 			if !ResolveOpenAIAutoResetCreditConfig(account).Enabled || !account.IsActive() || !account.Schedulable {
 				return nil, infraerrors.Conflict("OPENAI_AUTO_RESET_DISABLED", "automatic credit reset is no longer enabled for this account")
 			}

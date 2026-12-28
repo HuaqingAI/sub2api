@@ -12,6 +12,7 @@ export default {
           source: '本地源更新时间',
           window: '窗口',
           minutes: '原始分钟数',
+          rawUsed: '原始用量字段',
           used: '已用 (%)',
           seconds: '重置倒计时 (秒)',
           reset: '原始重置时间',
@@ -25,6 +26,7 @@ export default {
           resolved: '解析后重置时间',
           copy: '复制脱敏 JSON',
           codes: {
+            WINDOW_NOT_PROVIDED: '未提供有效的 5h 窗口信息，短期风险未知。7d 趋势独立计算。',
             WINDOW_MINUTES_INVALID: '窗口分钟数未通过校验',
             RESET_AFTER_INVALID: '倒计时未通过校验',
             USED_PERCENT_INVALID: '使用率未通过校验',
@@ -144,6 +146,7 @@ export default {
           expiry_first: '预计先到期'
         },
         issue: {
+          not_provided: '未提供有效窗口信息',
           missing: '未采集',
           invalid: '读数无效',
           stale: '观测过期',

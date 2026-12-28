@@ -102,7 +102,7 @@ function copy() {
               <table class="min-w-full whitespace-nowrap text-left">
                 <thead class="text-gray-500 dark:text-gray-400">
                   <tr>
-                    <th v-for="key in ['window', 'minutes', 'used', 'seconds', 'reset', 'confirmed', 'validation']" :key="key" class="px-3 pt-2 font-medium">
+                    <th v-for="key in ['window', 'minutes', 'rawUsed', 'seconds', 'reset', 'confirmed', 'validation']" :key="key" class="px-3 pt-2 font-medium">
                       {{ t(prefix + key) }}
                     </th>
                   </tr>
@@ -114,9 +114,10 @@ function copy() {
                       class="px-3 font-mono" :title="account[w].raw[key].type">
                       {{ raw(account[w].raw[key]) }}
                     </td>
-                    <td class="px-3">{{ time(account[w].current.observed_at) }}</td>
+                    <td class="px-3">{{ account[w].current.issue === 'not_provided' ? '—' : time(account[w].current.observed_at) }}</td>
                     <td class="px-3">
-                      <span v-if="account[w].current.issue" class="text-amber-700 dark:text-amber-300">{{ t('admin.ops.forecast.issue.' + account[w].current.issue) }}</span>
+                      <span v-if="account[w].current.issue === 'not_provided'" class="text-gray-500 dark:text-gray-400">{{ t('admin.ops.forecast.issue.not_provided') }}</span>
+                      <span v-else-if="account[w].current.issue" class="text-amber-700 dark:text-amber-300">{{ t('admin.ops.forecast.issue.' + account[w].current.issue) }}</span>
                       <span v-else class="text-emerald-700 dark:text-emerald-300">{{ t(prefix + 'valid') }}</span>
                     </td>
                   </tr>
@@ -152,7 +153,7 @@ function copy() {
                       <th class="pr-3 font-medium">{{ windowLabel[w] }}</th>
                       <td class="pr-3">{{ sample[w].used_pp ?? '—' }}</td>
                       <td class="pr-3">{{ sample[w].reset_after_seconds ?? '—' }}</td>
-                      <td class="pr-3">{{ time(sample[w].observed_at) }}</td>
+                      <td class="pr-3">{{ sample[w].issue === 'not_provided' ? '—' : time(sample[w].observed_at) }}</td>
                       <td class="pr-3">{{ time(sample[w].reset_at) }}</td>
                       <td>{{ sample[w].issue ? t('admin.ops.forecast.issue.' + sample[w].issue) : t(prefix + 'valid') }}</td>
                     </tr>

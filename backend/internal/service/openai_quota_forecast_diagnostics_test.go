@@ -18,6 +18,34 @@ func diagnosticTestRun(cfg QuotaForecastSettings, at time.Time, accounts ...Acco
 	}
 }
 
+func TestQuotaForecastDiagnosticsShortWindowNotProvided(t *testing.T) {
+	now, cfg := quotaForecastExample()
+	cfg.ScopeID, cfg.PolicyID = "pool", "policy"
+	at := now.Add(-quotaForecastInterval)
+	older := diagnosticTestRun(cfg, at, forecastZeroShortWindowAccount(1, at))
+	// The original model rejected zero minutes before parsing the reset.
+	zero := 0.0
+	older.Observations[0].FiveHour.Issue = "invalid"
+	older.Observations[0].FiveHour.UsedPP = &zero
+	a := forecastZeroShortWindowAccount(1, now)
+	history := []QuotaForecastRun{older, diagnosticTestRun(cfg, now, a)}
+	b := NewQuotaForecastDiagnosticsBuilder(cfg, now, history, nil, OpsOpenAIAccountQuotaAutoPauseSettings{})
+	b.Add([]Account{a})
+	row := b.Build().Accounts[0]
+	require.Equal(t, "not_provided", row.FiveHour.Current.Issue)
+	require.Nil(t, row.FiveHour.Current.UsedPP)
+	require.Nil(t, row.FiveHour.Current.ResetAt)
+	require.Nil(t, row.FiveHour.Current.ResetAfterSeconds)
+	require.Equal(t, "0", *row.FiveHour.Raw.WindowMinutes.Value)
+	require.Equal(t, "0", *row.FiveHour.Raw.UsedPercent.Value)
+	require.Equal(t, "0", *row.FiveHour.Raw.ResetAfterSeconds.Value)
+	require.Equal(t, []string{"WINDOW_NOT_PROVIDED", "NO_VALID_SAMPLES"}, row.FiveHour.Codes)
+	require.Equal(t, "not_provided", row.Samples[0].FiveHour.Issue)
+	require.Equal(t, "invalid", row.Samples[1].FiveHour.Issue)
+	require.Zero(t, *row.Samples[1].FiveHour.UsedPP)
+	require.Empty(t, row.SevenDay.Current.Issue)
+}
+
 func TestQuotaForecastDiagnosticsCompletedSlots(t *testing.T) {
 	now, cfg := quotaForecastExample()
 	cfg.ScopeID, cfg.PolicyID = "pool", "new"
