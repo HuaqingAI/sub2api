@@ -1,10 +1,49 @@
 export default {
     ops: {
       forecast: {
+        diagnostics: {
+          title: 'Data diagnostics',
+          localOnly: 'Reads local account data and snapshots only. Refreshing this dialog does not contact OpenAI or recalculate the forecast.',
+          failed: 'Could not load diagnostics. Refresh to try again.',
+          generated: 'Checked at',
+          slots: 'Last 26 hours · {recorded}/{expected} batches recorded, {missing} slots without a batch.',
+          historyHint: 'Batch counts depend on when sampling was enabled, paused or moved to a new scope. Candidate pairs compare successive readings. They do not indicate valid forecast hours or coverage.',
+          windowHint: 'Only selected local quota fields are shown. Invalid fields may show just their type. When window lengths are supplied, the forecast currently expects 300 minutes for 5h and 10,080 minutes for 7d. A shared timestamp can advance without new confirmation for each window. Normal resets or credit redemption can also shift reset times.',
+          source: 'Local source updated',
+          window: 'Window',
+          minutes: 'Raw minutes',
+          used: 'Used (%)',
+          seconds: 'Seconds to reset',
+          reset: 'Raw reset time',
+          confirmed: 'Window confirmed',
+          validation: 'Validation',
+          valid: 'Valid',
+          statistics: '26h valid readings {valid_samples}/{samples} · Candidate pairs {trend_pairs}',
+          changes: 'Repeated times {repeat_observed} · Gaps over 2h {gaps_over_2h} · Reset shifts over 5 min {reset_shifts} · Usage drops {usage_decreases}',
+          latest: 'View latest {count} samples',
+          sampleTime: 'Sample time',
+          resolved: 'Resolved reset time',
+          copy: 'Copy redacted JSON',
+          codes: {
+            WINDOW_MINUTES_INVALID: 'Invalid window length',
+            RESET_AFTER_INVALID: 'Invalid countdown',
+            USED_PERCENT_INVALID: 'Invalid used percentage',
+            UPDATED_AT_INVALID: 'Invalid update time',
+            RESET_AT_MISSING: 'No usable reset time',
+            RESET_TIME_CONFLICT: 'Reset time conflicts with the reading time or countdown',
+            REPEATED_OBSERVATION: 'Multiple samples share a confirmation time',
+            OBSERVATION_GAP: 'Confirmed readings over 2 hours apart',
+            RESET_SHIFT: 'Check reset time shifts',
+            USAGE_DECREASE: 'Check usage drops',
+            NO_VALID_SAMPLES: 'No valid historical readings',
+            NO_TREND_PAIRS: 'No candidate pairs'
+          }
+        },
         title: 'OpenAI quota forecast',
         shortWarning: 'Weekly quota looks sufficient. Check short-term availability risks.',
         confidence: { low: 'Low confidence', medium: 'Medium confidence', high: 'High confidence' },
-        samples: 'Valid observation hours {short}/6h, {day}/24h',
+        samples: 'Last 6h · {short} valid hours (4 required). Last 24h · {day} valid hours (18 required).',
+        coverageHint: '24h coverage is the share of expected account-hours with confirmed weekly quota readings over time. Each hour is assessed separately.',
         configure: 'Forecast settings',
         modeTitle: 'Mode',
         mode: {
@@ -53,7 +92,7 @@ export default {
         available: 'Weekly quota available',
         pending: 'Pending weekly quota',
         unknown: 'Unknown balances',
-        coverage: '24h sample coverage',
+        coverage: '24h weekly quota coverage',
         resets: 'Resets in next 24h',
         firstGap: 'With the margin, the first gap starts at {time}. The 7-day shortfall is {gap} pp.',
         generated: 'Generated',
@@ -76,7 +115,8 @@ export default {
         excluded: 'Excluded {count} accounts with unknown plans.',
         observations: 'Confirmed 7d / 5h',
         scenarioSummary: 'First gap {time} · Shortfall {gap} pp · Additional accounts {count}',
-        pool: 'Accounts · {shared} shared · {stale} outdated · {unknown} unknown 5h risks',
+        pool: 'Accounts · {shared} shared · {stale} outdated 7d readings',
+        shortUnknown: '5h risk is unknown for {unknown} accounts. The 7d trend is calculated separately from weekly quota readings.',
         verify: 'Verify in Accounts',
         account: 'Account ID',
         status: 'Status and risk',
@@ -88,6 +128,7 @@ export default {
         shared: 'Shared',
         units: '100 pp equals one full week of quota on this plan. The daily budget is the average available per day until reset. A dash means no estimate is available.',
         statuses: {
+          unknown: 'Unknown status',
           active: 'Enabled',
           disabled: 'Disabled or unavailable',
           expired: 'Expired',
@@ -97,7 +138,7 @@ export default {
           duplicate: 'Possible duplicate'
         },
         outlook: {
-          insufficient: 'Insufficient data',
+          insufficient: 'Insufficient 7d trend data',
           early_limit: 'Cutoff expected first',
           reset_first: 'Reset expected first',
           expiry_first: 'Expiry expected first'
@@ -113,7 +154,7 @@ export default {
         reason: {
           EMPTY_POOL: 'Check the selected scope.',
           NO_SUPPLY: 'No quota available now.',
-          NO_HISTORY: 'Insufficient history.',
+          NO_HISTORY: 'Fewer than 18 hours of valid weekly quota observations in the last 24 hours. Requests can occur without continuous quota readings.',
           LOW_COVERAGE: 'Too few valid observations.',
           NO_INCREMENT: 'Usage is below the measurable threshold.',
           SHARED_TIMESTAMP: 'Both windows share a timestamp. Confidence is at most medium.',

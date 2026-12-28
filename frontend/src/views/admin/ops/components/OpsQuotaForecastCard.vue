@@ -7,6 +7,7 @@ import { openAIPlanTypeLabel } from '@/utils/planType'
 import { formatDateTimeToMinute, getBrowserTimeZone } from '@/utils/format'
 import OpsQuotaForecastSettings from './OpsQuotaForecastSettings.vue'
 import OpsQuotaForecastDetails from './OpsQuotaForecastDetails.vue'
+import OpsQuotaForecastDiagnostics from './OpsQuotaForecastDiagnostics.vue'
 
 const props = defineProps<{
   groupId: number | null
@@ -19,6 +20,7 @@ const { t } = useI18n()
 const report = ref<QuotaForecastReport | null>(null)
 const expanded = ref(false)
 const settingsOpen = ref(false)
+const diagnosticsOpen = ref(false)
 const loading = ref(false)
 const failed = ref(false)
 const timezone = getBrowserTimeZone()
@@ -83,6 +85,9 @@ watch(() => props.refreshToken, () => {
   if (Date.now() - lastRequest >= 60_000) void load()
 })
 watch(() => props.manualRefreshToken, load)
+watch(() => props.fullscreen, fullscreen => {
+  if (fullscreen) diagnosticsOpen.value = false
+})
 watch(() => props.groupId, load, { immediate: true })
 onUnmounted(() => {
   cancel()
@@ -138,6 +143,9 @@ const stats = computed(() => {
       <div class="flex flex-wrap items-center gap-2">
         <button v-if="!fullscreen && report && state !== 'off'" class="btn btn-sm btn-secondary" @click="emit('open-rules')">
           {{ t('admin.ops.alertRules.title') }}
+        </button>
+        <button v-if="!fullscreen" class="btn btn-sm btn-secondary" data-test="diagnostics" @click="diagnosticsOpen = true">
+          {{ t('admin.ops.forecast.diagnostics.title') }}
         </button>
         <button v-if="!fullscreen" class="btn btn-sm btn-secondary" data-test="configure" @click="settingsOpen = true">
           {{ t('admin.ops.forecast.configure') }}
@@ -203,5 +211,6 @@ const stats = computed(() => {
       </template>
     </template>
     <OpsQuotaForecastSettings v-if="settingsOpen && !fullscreen" :report="report" @close="settingsOpen = false" @saved="saved" />
+    <OpsQuotaForecastDiagnostics v-if="diagnosticsOpen && !fullscreen" @close="diagnosticsOpen = false" />
   </section>
 </template>

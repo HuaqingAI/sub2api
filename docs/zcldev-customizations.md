@@ -174,7 +174,7 @@
 
 - 入口为运维监控中的“OpenAI 额度预测”卡片，平台筛选为全部或 OpenAI 时展示。保留预测设置、48 小时／7 天曲线、缺口区间、重置与到期标记、账号明细、范围差异提示和中英文文案。展开才读取明细，自动刷新最多每分钟一次，取消的请求不能覆盖新状态。
 - 独立设置键为 `ops_openai_quota_forecast_v1`。默认关闭，观察模式只采样与试算，正式运行模式才参与已启用的预测告警。采样和通知同时服从 Ops 总开关。默认套餐 Pro 200、采购到接入提前量 6 小时、需求余量 20%、新账号周上限 100%，实际供给还受生效停调阈值约束。
-- 单次分析一个同套餐账号池，支持 `pro`、`prolite`、`promax`、`plus`，保留 `chatgptpro` 归一为 `pro`。选择主分组时读取该组账号，全部分组表示汇总匹配账号。仅纳入 OpenAI OAuth 主账号的 global 额度，按账号 ID 去重，使用账号在各组的整体额度变化，排除 Spark 影子及其他套餐，未知套餐数量单列。全量账号缺少共同服务分组时提示复核。
+- 单次分析一个同套餐账号池，支持 `pro`、`prolite`、`promax`、`plus`，保留 `chatgptpro` 归一为 `pro`。选择主分组时读取该组账号，全部分组表示汇总匹配账号。仅纳入 OpenAI OAuth 主账号的 global 额度，按账号 ID 去重，使用账号在各组的整体额度变化，排除 Spark 影子及其他套餐，未知套餐数量单列。全部分组模式只用当前可用及到期前能恢复的账号判断共同服务分组，停用、已到期或到期前无法恢复的账号保留明细，不阻断正常账号的分组交集。真正无法共同服务的可用或可恢复账号仍提示复核。
 - 每 15 分钟按 UTC 时间槽读取本地账号快照，复用有界游标分页和精简投影。预测任务与模型请求处理隔离，不触发上游探测、不消费重置卡、不写账号调度状态，不保存或输出原始凭证、邮箱、代理配置或完整 `extra`。
 - 区分任务读取时间与上游观测时间。缺失值保持未知，真实 0% 才表示零用量。重复读到旧快照、仅公共时间推进、时间倒退、窗口冲突及过期数据不能增加有效观测覆盖率。自然重置、官方提前重置或用卡后用量回落时断开跨周期差分，按有效新余额继续计算，保留之前的有效历史，不把下降计为负消耗。发现外部重置仍依赖本地快照刷新。
 - 根据近 6／24／72／168 小时的有效额度消耗构造需求，模拟未来 168 小时的基准与含安全余量情景，按准确重置、到期和恢复时间处理供给。5h 短窗与临时阻塞风险单列，周额度采购以解除短时阻塞的对照模拟计算，避免将短窗风险直接换算为补号数量。
@@ -183,10 +183,11 @@
 
 ### 存储、任务与接口
 
-- 保留 [`254_openai_quota_forecast.sql`](../backend/migrations/254_openai_quota_forecast.sql) 的独立表 `ops_openai_quota_forecast_runs`，每轮将全池观测及结果作为一个完整批次保存。`observations`、`summary`、`detail` 分开读取，页面和告警不重复扫描历史或用量日志。
+- 保留 [`254_openai_quota_forecast.sql`](../backend/migrations/254_openai_quota_forecast.sql) 的独立表 `ops_openai_quota_forecast_runs`，每轮将全池观测及结果作为一个完整批次保存。`observations`、`summary`、`detail` 分开读取，常规页面刷新和告警不重复扫描历史或用量日志。数据诊断仅在打开或手动刷新时读取当前范围最近 26 小时的观测。
 - 保留 `id` 主键、`(scope_id, policy_id, bucket_at)` 唯一约束和 `(scope_id, bucket_at DESC)` 历史索引。同槽幂等，回看最近 170 小时，同槽跨策略取最新观测。Ops 清理固定按 30 天保留期分批删除，关闭采样后仍可清理，关闭清理任务则物理保留期延长。既有迁移保持原名及校验和。
 - 保留独立跨实例锁、60 秒单轮超时、完整批次提交前的配置复查和任务心跳。分页失败、取消或超时不发布半份结果，重启不伪造缺失观测。Wire provider、生成代码及 `AppLifecycle.StopBackground` 中的任务取消与等待必须一起保留。
-- 管理接口为 `GET /api/v1/admin/ops/openai-quota-forecast` 及同一路径下 `GET/PUT /settings`。沿用管理员鉴权及 Ops 开关，新路由不自动扩权给受限密钥的旧 `ops.read` 权限。配置中的范围和策略版本由服务端生成。
+- 管理接口为 `GET /api/v1/admin/ops/openai-quota-forecast` 及同一路径下 `GET/PUT /settings`、`GET /diagnostics`。沿用管理员鉴权及 Ops 开关，新路由不自动扩权给受限密钥的旧 `ops.read` 权限。配置中的范围和策略版本由服务端生成。
+- “数据诊断”独立弹窗只读当前本地额度白名单、分窗验证结果、26 小时历史统计及每账号最多 8 条最近样本，支持复制脱敏结果。取消请求不能覆盖新状态，内部读取失败或范围、策略变更时不返回半份诊断。异常对象、数组等字段只返回类型，不透传内容。统计仅提供排查线索，不能代替引擎覆盖率，也不能直接断言官方或快照来源故障。入口与判读见 [`openai-quota-forecast-diagnostics.md`](openai-quota-forecast-diagnostics.md)。
 
 ### 告警与操作边界
 
@@ -199,10 +200,13 @@
 
 - 观测与算法位于 [`openai_quota_forecast_observation.go`](../backend/internal/service/openai_quota_forecast_observation.go)、[`openai_quota_forecast_engine.go`](../backend/internal/service/openai_quota_forecast_engine.go) 和 [`openai_quota_forecast_types.go`](../backend/internal/service/openai_quota_forecast_types.go)。设置、任务、仓库分别位于 [`openai_quota_forecast_service.go`](../backend/internal/service/openai_quota_forecast_service.go)、[`openai_quota_forecast_job.go`](../backend/internal/service/openai_quota_forecast_job.go) 和 [`openai_quota_forecast_repo.go`](../backend/internal/repository/openai_quota_forecast_repo.go)。
 - 接口与告警位于 [`ops_quota_forecast_handler.go`](../backend/internal/handler/admin/ops_quota_forecast_handler.go)、[`ops_quota_forecast.go`](../backend/internal/service/ops_quota_forecast.go)、[`ops_quota_forecast_alerts.go`](../backend/internal/service/ops_quota_forecast_alerts.go)、[`ops_alert_evaluator_service.go`](../backend/internal/service/ops_alert_evaluator_service.go) 和 [`ops_alerts_handler.go`](../backend/internal/handler/admin/ops_alerts_handler.go)。升级同时核对 [`admin.go`](../backend/internal/server/routes/admin.go) 路由、Ops 清理和 Wire 接线。
-- 前端位于 [`OpsQuotaForecastCard.vue`](../frontend/src/views/admin/ops/components/OpsQuotaForecastCard.vue)、[`OpsQuotaForecastSettings.vue`](../frontend/src/views/admin/ops/components/OpsQuotaForecastSettings.vue)、[`OpsQuotaForecastDetails.vue`](../frontend/src/views/admin/ops/components/OpsQuotaForecastDetails.vue)，并联动 [`OpsDashboard.vue`](../frontend/src/views/admin/ops/OpsDashboard.vue)、[`OpsAlertRulesCard.vue`](../frontend/src/views/admin/ops/components/OpsAlertRulesCard.vue)、[`ops.ts`](../frontend/src/api/admin/ops.ts) 和双语文案。
+- 前端位于 [`OpsQuotaForecastCard.vue`](../frontend/src/views/admin/ops/components/OpsQuotaForecastCard.vue)、[`OpsQuotaForecastSettings.vue`](../frontend/src/views/admin/ops/components/OpsQuotaForecastSettings.vue)、[`OpsQuotaForecastDetails.vue`](../frontend/src/views/admin/ops/components/OpsQuotaForecastDetails.vue)、[`OpsQuotaForecastDiagnostics.vue`](../frontend/src/views/admin/ops/components/OpsQuotaForecastDiagnostics.vue)，并联动 [`OpsDashboard.vue`](../frontend/src/views/admin/ops/OpsDashboard.vue)、[`OpsAlertRulesCard.vue`](../frontend/src/views/admin/ops/components/OpsAlertRulesCard.vue)、[`ops.ts`](../frontend/src/api/admin/ops.ts) 和双语文案。
 - 核心测试为 [`openai_quota_forecast_observation_test.go`](../backend/internal/service/openai_quota_forecast_observation_test.go)、[`openai_quota_forecast_engine_test.go`](../backend/internal/service/openai_quota_forecast_engine_test.go)、[`openai_quota_forecast_service_test.go`](../backend/internal/service/openai_quota_forecast_service_test.go)、[`openai_quota_forecast_job_test.go`](../backend/internal/service/openai_quota_forecast_job_test.go) 和 [`ops_quota_forecast_alerts_test.go`](../backend/internal/service/ops_quota_forecast_alerts_test.go)。覆盖样本质量、共享账号、自然及提前重置、重置与到期同刻、延迟采购、短窗隔离、策略版本、完整批次、关闭取消和告警确认。
 - 仓库与路由测试为 [`openai_quota_forecast_repo_test.go`](../backend/internal/repository/openai_quota_forecast_repo_test.go) 和 [`ops_quota_forecast_routes_test.go`](../backend/internal/server/routes/ops_quota_forecast_routes_test.go)。PostgreSQL 专项使用 `OPENAI_QUOTA_FORECAST_TEST_DSN`，验证迁移、JSONB 读写、幂等、跨策略去重及 30 天清理边界，未配置时跳过。仅指向隔离测试环境。
 - 前端测试为 [`OpsQuotaForecastCard.spec.ts`](../frontend/src/views/admin/ops/components/__tests__/OpsQuotaForecastCard.spec.ts) 和 [`OpsAlertRulesCard.duration.spec.ts`](../frontend/src/views/admin/ops/components/__tests__/OpsAlertRulesCard.duration.spec.ts)，覆盖按需读取、过期隐藏、取消与节流、配置保存、曲线明细及规则重新绑定。
+- 生产观测排查可使用只读脚本 [`diagnose_openai_quota_forecast.sql`](../tools/diagnose_openai_quota_forecast.sql)，核对任务心跳、当前范围批次、原始额度白名单字段，以及近 26 小时的缺批、重复观测、超过 2 小时的观测间隔、重置点漂移和用量回落。脚本不返回凭证或请求内容。任务执行成功只说明批次已保存，不能证明趋势样本有效。近 6 小时至少需 4 个、近 24 小时至少需 18 个有效小时，5h 读数异常与 7d 趋势不足分别展示。
+- 无数据库访问权限时使用页面“数据诊断”。实现与回归位于 [`openai_quota_forecast_diagnostics.go`](../backend/internal/service/openai_quota_forecast_diagnostics.go)、[`openai_quota_forecast_diagnostics_test.go`](../backend/internal/service/openai_quota_forecast_diagnostics_test.go) 和 [`ops_quota_forecast_diagnostics_test.go`](../backend/internal/service/ops_quota_forecast_diagnostics_test.go)，覆盖白名单输出、窗口拒绝原因、历史边界、分页、取消及配置变更。诊断本身不会追加采样，也不补造缺失的历史源字段。
+- [`openai_quota_forecast_production_test.go`](../backend/internal/service/openai_quota_forecast_production_test.go) 用合成观测复现重置时间不断后移造成约 40% 覆盖率及仅 4 个有效小时的机制，同时验证稳定重置点下零增量仍有覆盖率、任务执行时刻短暂偏移不等于漏采。该复现不能替代生产原始记录核对，禁止为消除提示直接放宽有效性门槛或把未知额度当作满额。
 - 实现阶段已通过相关后端 unit 回归、独立 PostgreSQL 17.10 验证、前端类型检查及 16 项相关测试、生产构建和静态检查。未进行生产数据回测及真实浏览器验收，算法合成基准不代表数据库任务耗时。后续升级需重新运行对应回归，不能沿用此结论。
 - 人工验收时用真实账号先运行观察模式，核对至少约 24 小时有效数据，再验证正式运行、补号后自动纳入、手动用卡后的额度更新、旧数据失效、告警触发与恢复及实际 SMTP 投递。
 

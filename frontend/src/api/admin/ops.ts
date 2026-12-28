@@ -1346,7 +1346,64 @@ export interface QuotaForecastReport {
   accounts?: QuotaForecastAccount[]
 }
 
+export interface QuotaDiagnosticScalar {
+  type: 'missing' | 'null' | 'number' | 'string' | 'boolean' | 'array' | 'object' | 'other'
+  value: string | null
+}
+
+interface QuotaDiagnosticReading extends QuotaForecastWindow {
+  reset_after_seconds: number | null
+  issue: string
+}
+
+interface QuotaDiagnosticWindow {
+  raw: Record<'used_percent' | 'window_minutes' | 'reset_after_seconds' | 'reset_at', QuotaDiagnosticScalar>
+  current: QuotaDiagnosticReading
+  stats: {
+    samples: number
+    valid_samples: number
+    repeat_observed: number
+    gaps_over_2h: number
+    reset_shifts: number
+    usage_decreases: number
+    trend_pairs: number
+  }
+  codes: string[]
+}
+
+export interface QuotaForecastDiagnostics {
+  generated_at: string
+  settings: QuotaForecastSettings
+  history: {
+    start_at: string
+    end_at: string
+    expected_slots: number
+    recorded_slots: number
+    missing_slots: number
+  }
+  accounts: {
+    account_id: number
+    status: string
+    no_common_group: boolean
+    raw_updated_at: QuotaDiagnosticScalar
+    five_hour: QuotaDiagnosticWindow
+    seven_day: QuotaDiagnosticWindow
+    samples: {
+      bucket_at: string
+      as_of: string
+      status: string
+      five_hour: QuotaDiagnosticReading
+      seven_day: QuotaDiagnosticReading
+    }[]
+  }[]
+}
+
 const forecastURL = '/admin/ops/openai-quota-forecast'
+
+export async function getQuotaForecastDiagnostics(options?: OpsRequestOptions): Promise<QuotaForecastDiagnostics> {
+  const { data } = await apiClient.get<QuotaForecastDiagnostics>(forecastURL + '/diagnostics', { signal: options?.signal })
+  return data
+}
 
 export async function getQuotaForecast(detail = false, options?: OpsRequestOptions): Promise<QuotaForecastReport> {
   const { data } = await apiClient.get<QuotaForecastReport>(forecastURL, {
@@ -1508,6 +1565,7 @@ export const opsAPI = {
   getErrorDistribution,
   getOpenAITokenStats,
   getQuotaForecast,
+  getQuotaForecastDiagnostics,
   getQuotaForecastSettings,
   updateQuotaForecastSettings,
   getConcurrencyStats,

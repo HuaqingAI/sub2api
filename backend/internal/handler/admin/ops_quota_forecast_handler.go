@@ -60,3 +60,17 @@ func (h *OpsHandler) GetOpenAIQuotaForecast(c *gin.Context) {
 	}
 	response.Success(c, report)
 }
+
+func (h *OpsHandler) GetOpenAIQuotaForecastDiagnostics(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if h.opsService == nil {
+		response.Error(c, http.StatusServiceUnavailable, "Ops service not available")
+		return
+	}
+	report, err := h.opsService.GetOpenAIQuotaForecastDiagnostics(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, report)
+}

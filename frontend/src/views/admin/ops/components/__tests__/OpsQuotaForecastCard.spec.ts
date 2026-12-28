@@ -6,12 +6,15 @@ import OpsQuotaForecastCard from '../OpsQuotaForecastCard.vue'
 import OpsQuotaForecastDetails from '../OpsQuotaForecastDetails.vue'
 import OpsQuotaForecastSettings from '../OpsQuotaForecastSettings.vue'
 
-const { getQuotaForecast, getQuotaForecastSettings, updateQuotaForecastSettings } = vi.hoisted(() => ({
+const { getQuotaForecast, getQuotaForecastSettings, updateQuotaForecastSettings, getQuotaForecastDiagnostics, copyToClipboard } = vi.hoisted(() => ({
   getQuotaForecast: vi.fn(),
   getQuotaForecastSettings: vi.fn(),
-  updateQuotaForecastSettings: vi.fn()
+  updateQuotaForecastSettings: vi.fn(),
+  getQuotaForecastDiagnostics: vi.fn(),
+  copyToClipboard: vi.fn()
 }))
-vi.mock('@/api/admin/ops', () => ({ opsAPI: { getQuotaForecast, getQuotaForecastSettings, updateQuotaForecastSettings } }))
+vi.mock('@/api/admin/ops', () => ({ opsAPI: { getQuotaForecast, getQuotaForecastSettings, updateQuotaForecastSettings, getQuotaForecastDiagnostics } }))
+vi.mock('@/composables/useClipboard', () => ({ useClipboard: () => ({ copyToClipboard }) }))
 vi.mock('@/api/admin/groups', () => ({ groupsAPI: { getAll: vi.fn().mockResolvedValue([]) } }))
 vi.mock('vue-chartjs', () => ({ Line: { name: 'ForecastChart', props: ['data'], template: '<div />' } }))
 vi.mock('@/utils/format', () => ({ getBrowserTimeZone: () => 'UTC', formatDateTimeToMinute: (s: string) => s }))
@@ -32,6 +35,31 @@ const summary = {
   buffered: { first_gap_at: '2026-12-25T16:20:00Z', unserved_pp: 4.4 }
 }
 
+const diagnosticWindow = {
+  raw: {
+    used_percent: { type: 'number', value: '0' },
+    window_minutes: { type: 'number', value: '10080' },
+    reset_after_seconds: { type: 'number', value: '7200' },
+    reset_at: { type: 'string', value: '2026-12-25T10:00:00Z' }
+  },
+  current: { observed_at: summary.as_of, issue: '' },
+  stats: { samples: 100, valid_samples: 88, repeat_observed: 9, gaps_over_2h: 2, reset_shifts: 3, usage_decreases: 1, trend_pairs: 8 },
+  codes: ['RESET_SHIFT']
+}
+const diagnostics = {
+  generated_at: summary.as_of, settings: policy,
+  history: { start_at: '2026-12-24T06:00:00Z', end_at: summary.as_of, recorded_slots: 100, expected_slots: 105, missing_slots: 5 },
+  accounts: [{
+    account_id: 39, status: 'active', raw_updated_at: { type: 'string', value: summary.as_of },
+    five_hour: {
+      ...diagnosticWindow, raw: { ...diagnosticWindow.raw, window_minutes: { type: 'number', value: '360' } },
+      codes: ['WINDOW_MINUTES_INVALID'], current: { issue: 'invalid', observed_at: summary.as_of }
+    },
+    seven_day: diagnosticWindow,
+    samples: [{ bucket_at: summary.as_of, as_of: summary.as_of, status: 'active', five_hour: {}, seven_day: { used_pp: 0 } }]
+  }]
+}
+
 function renderCard() {
   return mount(OpsQuotaForecastCard, {
     props: { groupId: 9, refreshToken: 0, manualRefreshToken: 0 },
@@ -50,6 +78,8 @@ describe('OpenAI quota forecast', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     vi.setSystemTime(new Date(summary.as_of))
     getQuotaForecast.mockReset().mockResolvedValue(summary)
+    getQuotaForecastDiagnostics.mockReset().mockResolvedValue(diagnostics)
+    copyToClipboard.mockClear()
     getQuotaForecastSettings.mockResolvedValue({ ...policy, scope_id: 'scope', policy_id: 'policy', updated_at: summary.as_of })
     updateQuotaForecastSettings.mockResolvedValue(policy)
   })
@@ -69,6 +99,11 @@ describe('OpenAI quota forecast', () => {
     expect(wrapper.find('[data-test="count"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('预测已失效')
     expect(getQuotaForecast).toHaveBeenCalledTimes(1)
+    await wrapper.get('[data-test="diagnostics"]').trigger('click')
+    await flushPromises()
+    expect(getQuotaForecastDiagnostics).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('100/105')
+    expect(wrapper.find('[data-test="count"]').exists()).toBe(false)
   })
 
   it('ignores a detail response after collapse and throttles only automatic refreshes', async () => {
@@ -93,10 +128,27 @@ describe('OpenAI quota forecast', () => {
   })
 
   it('distinguishes an unknown purchase count from zero and preserves an urgent delivery gap', async () => {
-    getQuotaForecast.mockResolvedValueOnce({ ...summary, state: 'insufficient', decision: { action: 'review', recommended_accounts: null } })
+    const insufficient = {
+      ...summary, state: 'insufficient', buffered: { first_gap_at: null },
+      quality: { ...summary.quality, valid_hours_6: 0, valid_hours_24: 4, coverage_24h: 0.4, short_unknown_count: 1 },
+      decision: { action: 'review', recommended_accounts: null, reason_codes: ['NO_HISTORY'] }
+    }
+    getQuotaForecast.mockResolvedValueOnce(insufficient).mockResolvedValueOnce({
+      ...insufficient,
+      accounts: [{ account_id: 7, status: 'active', outlook: 'insufficient', five_hour: { issue: 'invalid' }, seven_day: { used_pp: 1 } }]
+    })
     const wrapper = renderCard()
     await flushPromises()
     expect(wrapper.find('[data-test="count"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('周额度趋势的有效观测不足 18 小时')
+    expect(wrapper.text()).toContain('40%')
+    await wrapper.get('[data-test="expand"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('近 6h 有效 0 小时（需 4 小时），近 24h 有效 4 小时（需 18 小时）')
+    expect(wrapper.text()).toContain('5h 风险未知')
+    expect(wrapper.get('tbody tr').text()).toContain('7d 趋势观测不足')
+    expect(wrapper.get('tbody tr').text()).toContain('读数无效')
+    await wrapper.get('[data-test="expand"]').trigger('click')
     getQuotaForecast.mockResolvedValueOnce({ ...summary, decision: { action: 'urgent', recommended_accounts: 0, pre_arrival_gap_pp: 4.4 } })
     await wrapper.setProps({ manualRefreshToken: 1 })
     await flushPromises()
@@ -146,5 +198,60 @@ describe('OpenAI quota forecast', () => {
     await wrapper.setProps({ manualRefreshToken: 1 })
     await flushPromises()
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('loads local diagnostics only on demand, keeps them independent of report refreshes and exports only known fields', async () => {
+    getQuotaForecast.mockRejectedValueOnce(new Error('report unavailable'))
+    getQuotaForecastDiagnostics.mockResolvedValueOnce({
+      ...diagnostics, accounts: [{ ...diagnostics.accounts[0], credentials: { secret: 'not-for-export' } }]
+    })
+    const wrapper = renderCard()
+    await flushPromises()
+    expect(getQuotaForecastDiagnostics).not.toHaveBeenCalled()
+    await wrapper.get('[data-test="diagnostics"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('100/105')
+    expect(wrapper.text()).toContain('5 个时段无批次')
+    expect(wrapper.text()).toContain('候选差分对 8')
+    expect(wrapper.text()).toContain('窗口分钟数未通过校验')
+    expect(wrapper.text()).toContain('重置偏移超 5 分钟 3 次')
+    expect(wrapper.text()).toContain('360')
+    expect(wrapper.text()).toContain('2026-12-25T10:00:00Z')
+    expect(wrapper.get('details summary').text()).toContain('1 条采样')
+    await wrapper.get('[data-test="diagnostics-copy"]').trigger('click')
+    expect(JSON.parse(copyToClipboard.mock.calls[0][0])).toEqual(diagnostics)
+    vi.advanceTimersByTime(60_000)
+    await wrapper.setProps({ refreshToken: 2, manualRefreshToken: 1 })
+    await flushPromises()
+    expect(getQuotaForecastDiagnostics).toHaveBeenCalledTimes(1)
+    await wrapper.get('[data-test="diagnostics-refresh"]').trigger('click')
+    await flushPromises()
+    expect(getQuotaForecastDiagnostics).toHaveBeenCalledTimes(2)
+  })
+
+  it('isolates diagnostic failures, cancels on close and ignores a late response after reopening', async () => {
+    getQuotaForecast.mockResolvedValue({ ...summary, state: 'off', mode: 'off' })
+    let resolve!: (value: unknown) => void
+    getQuotaForecastDiagnostics.mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(new Promise(done => { resolve = done }))
+    const wrapper = renderCard()
+    await flushPromises()
+    await wrapper.get('[data-test="diagnostics"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('诊断数据读取失败')
+    expect(wrapper.text()).toContain('预测已关闭')
+    expect(wrapper.get('[data-test="diagnostics-copy"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="diagnostics-refresh"]').trigger('click')
+    await wrapper.get('[data-test="diagnostics-close"]').trigger('click')
+    expect(getQuotaForecastDiagnostics.mock.calls[1][0].signal.aborted).toBe(true)
+    await wrapper.get('[data-test="diagnostics"]').trigger('click')
+    resolve({ ...diagnostics, accounts: [] })
+    await flushPromises()
+    expect(wrapper.text()).toContain('#39')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    await wrapper.setProps({ fullscreen: true })
+    expect(wrapper.find('[data-test="diagnostics"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="diagnostics-close"]').exists()).toBe(false)
+    expect(getQuotaForecastDiagnostics.mock.calls[2][0].signal.aborted).toBe(true)
   })
 })

@@ -82,11 +82,11 @@ func TestQuotaForecastScopedPagesAndIdentity(t *testing.T) {
 	require.Len(t, obs, 2)
 	require.Equal(t, "duplicate", obs[0].Status)
 	require.Equal(t, "duplicate", obs[1].Status)
-	require.True(t, obs[0].NoCommonGroup)
+	require.False(t, obs[0].NoCommonGroup)
 	r := BuildQuotaForecast(cfg, now, nil, obs, nil)
 	require.Equal(t, "insufficient", r.State)
 	require.Contains(t, r.Decision.ReasonCodes, "IDENTITY_CONFLICT")
-	require.Contains(t, r.Decision.ReasonCodes, "NO_COMMON_GROUP")
+	require.NotContains(t, r.Decision.ReasonCodes, "NO_COMMON_GROUP")
 	data, err := json.Marshal(obs)
 	require.NoError(t, err)
 	for _, s := range []string{"testWorkspace", "testMember", "secretToken", "credentials", "extra"} {
@@ -94,6 +94,80 @@ func TestQuotaForecastScopedPagesAndIdentity(t *testing.T) {
 	}
 	cfg.GroupID = &a.GroupIDs[0]
 	require.Len(t, BuildQuotaForecastObservations([]Account{a, twin}, cfg, nil, OpsOpenAIAccountQuotaAutoPauseSettings{}, now, nil), 1)
+}
+
+func TestQuotaForecastGroupIntersectionUsesServingAccounts(t *testing.T) {
+	now, cfg := quotaForecastExample()
+	var pool []Account
+	for id := int64(1); id <= 14; id++ {
+		a := forecastSourceAccount(id, now)
+		a.GroupIDs = []int64{4, 100 + id}
+		pool = append(pool, a)
+	}
+	for _, tc := range []struct {
+		name     string
+		groups   []int64
+		disable  bool
+		resume   time.Duration
+		expire   time.Duration
+		status   string
+		disjoint bool
+	}{
+		{name: "disabled ungrouped", disable: true, status: "disabled"},
+		{name: "expired other group", groups: []int64{5}, expire: -time.Hour, status: "expired"},
+		{name: "active other group", groups: []int64{5}, status: "active", disjoint: true},
+		{name: "active ungrouped", status: "active", disjoint: true},
+		{name: "recovers before expiry", groups: []int64{5}, resume: time.Hour, expire: 2 * time.Hour, status: "blocked", disjoint: true},
+		{name: "recovers without expiry", groups: []int64{5}, resume: time.Hour, status: "blocked", disjoint: true},
+		{name: "expires during block", groups: []int64{5}, resume: 2 * time.Hour, expire: time.Hour, status: "blocked"},
+		{name: "expires on recovery", groups: []int64{5}, resume: time.Hour, expire: time.Hour, status: "blocked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			other := forecastSourceAccount(15, now)
+			other.GroupIDs = tc.groups
+			other.Schedulable = !tc.disable
+			if tc.resume != 0 {
+				other.RateLimitResetAt = forecastUTC(now.Add(tc.resume))
+			}
+			if tc.expire != 0 {
+				other.AutoPauseOnExpired = true
+				other.ExpiresAt = forecastUTC(now.Add(tc.expire))
+			}
+			c := NewQuotaForecastCollector(cfg, nil, OpsOpenAIAccountQuotaAutoPauseSettings{}, now, nil)
+			c.Add([]Account{other})
+			c.Add(pool)
+			obs := c.Observations()
+			require.Len(t, obs, 15)
+			require.Equal(t, tc.status, obs[0].Status)
+			r := BuildQuotaForecast(cfg, now, nil, obs, nil)
+			require.Len(t, r.Accounts, 15)
+			if tc.disjoint {
+				require.Contains(t, r.Decision.ReasonCodes, "NO_COMMON_GROUP")
+				require.Equal(t, "insufficient", r.State)
+			} else {
+				require.NotContains(t, r.Decision.ReasonCodes, "NO_COMMON_GROUP")
+				require.Equal(t, "warming_up", r.State)
+				require.Equal(t, 14, r.Supply.AvailableCount)
+				require.Equal(t, 14*64.0, r.Supply.AvailablePP)
+				require.Zero(t, r.Supply.PendingPP)
+			}
+		})
+	}
+}
+
+func TestQuotaForecastNoServingGroupDoesNotImplySupply(t *testing.T) {
+	now, cfg := quotaForecastExample()
+	a, b := forecastSourceAccount(1, now), forecastSourceAccount(2, now)
+	a.GroupIDs, b.GroupIDs = []int64{4}, []int64{5}
+	a.Schedulable, b.Schedulable = false, false
+	obs := BuildQuotaForecastObservations([]Account{a, b}, cfg, nil, OpsOpenAIAccountQuotaAutoPauseSettings{}, now, nil)
+	r := BuildQuotaForecast(cfg, now, nil, obs, nil)
+	require.Len(t, r.Accounts, 2)
+	require.NotContains(t, r.Decision.ReasonCodes, "NO_COMMON_GROUP")
+	require.Contains(t, r.Decision.ReasonCodes, "NO_SUPPLY")
+	require.True(t, r.Supply.NoSupply)
+	require.Zero(t, r.Supply.AvailablePP)
+	require.Nil(t, r.Decision.RecommendedAccounts)
 }
 
 func TestQuotaForecastWindowEvidence(t *testing.T) {

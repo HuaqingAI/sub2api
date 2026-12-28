@@ -36,8 +36,7 @@ type QuotaForecastCollector struct {
 	previous     map[int64]QuotaForecastObservation
 	seen         map[int64]bool
 	members      map[[2]string]int
-	common       map[int64]bool
-	grouped      bool
+	groupIDs     [][]int64
 	unknownPlans int
 	rows         []QuotaForecastObservation
 }
@@ -91,21 +90,6 @@ func (c *QuotaForecastCollector) Add(accounts []Account) {
 			c.unknownPlans++
 			continue
 		}
-		if len(a.GroupIDs) > 0 {
-			c.grouped = true
-		}
-		if c.common == nil {
-			c.common = map[int64]bool{}
-			for _, id := range a.GroupIDs {
-				c.common[id] = true
-			}
-		} else {
-			for id := range c.common {
-				if !slices.Contains(a.GroupIDs, id) {
-					delete(c.common, id)
-				}
-			}
-		}
 		o := c.build(a, plan)
 		key := [2]string{strings.TrimSpace(a.GetChatGPTAccountID()), strings.TrimSpace(a.GetCredential("chatgpt_user_id"))}
 		if key[0] != "" && key[1] != "" {
@@ -116,6 +100,9 @@ func (c *QuotaForecastCollector) Add(accounts []Account) {
 				c.members[key] = len(c.rows)
 			}
 		}
+		if c.settings.GroupID == nil {
+			c.groupIDs = append(c.groupIDs, slices.Clone(a.GroupIDs))
+		}
 		c.rows = append(c.rows, o)
 	}
 }
@@ -123,10 +110,35 @@ func (c *QuotaForecastCollector) Add(accounts []Account) {
 func (c *QuotaForecastCollector) UnknownPlanCount() int { return c.unknownPlans }
 
 func (c *QuotaForecastCollector) Observations() []QuotaForecastObservation {
-	if c.settings.GroupID == nil && c.grouped && len(c.common) == 0 {
-		for i := range c.rows {
-			c.rows[i].NoCommonGroup = true
+	if c.settings.GroupID != nil {
+		return c.rows
+	}
+	// A duplicate discovered on a later page can invalidate a prior row.
+	// Intersect only after collection and only for current or recoverable supply.
+	var common map[int64]bool
+	grouped := false
+	for i, o := range c.rows {
+		if !o.enabled() || (o.Status == "blocked" && (o.ResumeAt == nil ||
+			(o.EndAt != nil && !o.ResumeAt.Before(*o.EndAt)))) {
+			continue
 		}
+		groups := c.groupIDs[i]
+		grouped = grouped || len(groups) > 0
+		if common == nil {
+			common = make(map[int64]bool, len(groups))
+			for _, id := range groups {
+				common[id] = true
+			}
+		} else {
+			for id := range common {
+				if !slices.Contains(groups, id) {
+					delete(common, id)
+				}
+			}
+		}
+	}
+	for i := range c.rows {
+		c.rows[i].NoCommonGroup = grouped && len(common) == 0
 	}
 	return c.rows
 }

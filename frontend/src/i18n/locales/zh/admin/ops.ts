@@ -1,10 +1,49 @@
 export default {
     ops: {
       forecast: {
+        diagnostics: {
+          title: '数据诊断',
+          localOnly: '仅读取本地账号数据和历史快照，不向 OpenAI 请求刷新。刷新本窗口不会重新计算预测。',
+          failed: '诊断数据读取失败，请刷新重试。',
+          generated: '诊断时间',
+          slots: '近 26 小时已记录 {recorded}/{expected} 个批次，{missing} 个时段无批次。',
+          historyHint: '启用时间、关闭期间或范围变更均可能影响批次数。候选差分对只检查相邻读数，不代表预测的有效小时数或覆盖率。',
+          windowHint: '仅展示允许读取的本地额度字段，异常字段可能只显示类型。当前预测校验要求已提供的窗口分钟数分别为 300（5h）和 10080（7d）。共用时间更新时，单个窗口可能仍缺少新的确认证据。重置点变化也可能来自正常重置或用卡。',
+          source: '本地源更新时间',
+          window: '窗口',
+          minutes: '原始分钟数',
+          used: '已用 (%)',
+          seconds: '重置倒计时 (秒)',
+          reset: '原始重置时间',
+          confirmed: '窗口确认时间',
+          validation: '读数校验',
+          valid: '通过',
+          statistics: '26h 有效样本 {valid_samples}/{samples} · 候选差分对 {trend_pairs}',
+          changes: '重复确认时间 {repeat_observed} 次 · 间隔超 2h {gaps_over_2h} 次 · 重置偏移超 5 分钟 {reset_shifts} 次 · 用量回落 {usage_decreases} 次',
+          latest: '查看最近 {count} 条采样',
+          sampleTime: '采样时间',
+          resolved: '解析后重置时间',
+          copy: '复制脱敏 JSON',
+          codes: {
+            WINDOW_MINUTES_INVALID: '窗口分钟数未通过校验',
+            RESET_AFTER_INVALID: '倒计时未通过校验',
+            USED_PERCENT_INVALID: '使用率未通过校验',
+            UPDATED_AT_INVALID: '更新时间未通过校验',
+            RESET_AT_MISSING: '缺少可用的重置时间',
+            RESET_TIME_CONFLICT: '重置时间与观测时间或倒计时不符',
+            REPEATED_OBSERVATION: '多次采样沿用同一确认时间',
+            OBSERVATION_GAP: '部分确认读数相隔超过 2 小时',
+            RESET_SHIFT: '需核查重置点变化',
+            USAGE_DECREASE: '需核查用量回落',
+            NO_VALID_SAMPLES: '暂无有效历史读数',
+            NO_TREND_PAIRS: '暂无可用的候选差分对'
+          }
+        },
         title: 'OpenAI 额度预测',
         shortWarning: '周额度预计充足，需先处理短期可用性风险。',
         confidence: { low: '置信度低', medium: '置信度中等', high: '置信度高' },
-        samples: '有效观测时长 {short}/6h、{day}/24h',
+        samples: '近 6h 有效 {short} 小时（需 4 小时），近 24h 有效 {day} 小时（需 18 小时）',
+        coverageHint: '24h 覆盖率按各账号可确认的周额度变化时长占应观测时长的比例计算。有效小时逐小时判定。',
         configure: '预测设置',
         modeTitle: '运行模式',
         mode: {
@@ -53,7 +92,7 @@ export default {
         available: '可用周额度',
         pending: '待恢复周额度',
         unknown: '额度未知账号',
-        coverage: '24h 观测覆盖率',
+        coverage: '24h 周额度观测覆盖率',
         resets: '未来 24h 重置数',
         firstGap: '含余量时首个缺口在 {time}，7 天累计缺口 {gap} pp。',
         generated: '计算时间',
@@ -76,7 +115,8 @@ export default {
         excluded: '另有 {count} 个账号的套餐无法识别，已排除。',
         observations: '确认时间 7d / 5h',
         scenarioSummary: '首个缺口 {time} · 累计 {gap} pp · 需新增 {count} 个',
-        pool: '账号明细 · 共享 {shared} 个 · 观测过期 {stale} 个 · 5h 风险未知 {unknown} 个',
+        pool: '账号明细 · 共享 {shared} 个 · 7d 观测过期 {stale} 个',
+        shortUnknown: '有 {unknown} 个账号的 5h 风险未知。7d 趋势依据周额度观测单独计算。',
         verify: '前往账号管理核对',
         account: '账号 ID',
         status: '状态与风险',
@@ -88,6 +128,7 @@ export default {
         shared: '共享',
         units: '100 pp 相当于单个同套餐账号的一整周额度。日预算表示按当前余额撑到重置的日均上限。缺少有效数据时显示“—”。',
         statuses: {
+          unknown: '状态未知',
           active: '已启用',
           disabled: '已停用或异常',
           expired: '已到期',
@@ -97,7 +138,7 @@ export default {
           duplicate: '疑似重复'
         },
         outlook: {
-          insufficient: '观测不足',
+          insufficient: '7d 趋势观测不足',
           early_limit: '可能先触线',
           reset_first: '预计先重置',
           expiry_first: '预计先到期'
@@ -113,7 +154,7 @@ export default {
         reason: {
           EMPTY_POOL: '请核对采购范围。',
           NO_SUPPLY: '当前没有可用供给。',
-          NO_HISTORY: '历史不足。',
+          NO_HISTORY: '近 24 小时内，周额度趋势的有效观测不足 18 小时。有请求时也可能缺少连续的额度读数。',
           LOW_COVERAGE: '有效观测覆盖不足。',
           NO_INCREMENT: '消耗低于可测精度。',
           SHARED_TIMESTAMP: '两个窗口共用采样时间，置信度最高为中等。',

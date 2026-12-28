@@ -95,6 +95,7 @@ const options = computed<ChartOptions<'line'>>(() => ({
       <span>{{ t('admin.ops.forecast.samples', { short: report.quality.valid_hours_6, day: report.quality.valid_hours_24 }) }}</span>
       <span>{{ t('admin.ops.forecast.effective', { limit: number(report.supply.new_account_limit_pp) }) }}</span>
     </div>
+    <p class="text-gray-500 dark:text-gray-400">{{ t('admin.ops.forecast.coverageHint') }}</p>
     <template v-if="hours.length">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <h4 class="font-semibold">{{ t('admin.ops.forecast.curve') }}</h4>
@@ -125,9 +126,12 @@ const options = computed<ChartOptions<'line'>>(() => ({
       </li>
     </ul>
     <div class="flex flex-wrap justify-between gap-2">
-      <h4 class="font-semibold">{{ t('admin.ops.forecast.pool', { shared: report.scope.shared_count, stale: report.quality.stale_count, unknown: report.quality.short_unknown_count }) }}</h4>
+      <h4 class="font-semibold">{{ t('admin.ops.forecast.pool', { shared: report.scope.shared_count, stale: report.quality.stale_count }) }}</h4>
       <RouterLink to="/admin/accounts" class="font-medium text-primary-600 dark:text-primary-400">{{ t('admin.ops.forecast.verify') }} →</RouterLink>
     </div>
+    <p v-if="report.quality.short_unknown_count > 0" class="text-gray-500 dark:text-gray-400">
+      {{ t('admin.ops.forecast.shortUnknown', { unknown: report.quality.short_unknown_count }) }}
+    </p>
     <div v-if="accounts.length" class="max-h-96 overflow-auto rounded-xl border border-gray-100 dark:border-dark-700">
       <table class="min-w-full whitespace-nowrap text-left tabular-nums">
         <thead class="sticky top-0 bg-gray-50 text-gray-600 dark:bg-dark-900 dark:text-gray-300">
