@@ -7,8 +7,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Synthetic examples of why complete weekly balances and continuous polling
-// need not yield a usable consumption rate. They do not identify an upstream cause.
+// Synthetic examples cover stable, delayed and rolling weekly windows. A
+// smooth absolute reset drift with a stable countdown is the same window and
+// remains usable; abrupt changes still break the cross-boundary delta.
 func TestQuotaForecastWeeklyCoverageAcrossQuarterHours(t *testing.T) {
 	now, cfg := quotaForecastExample()
 	start := now.Add(-24 * time.Hour)
@@ -20,7 +21,7 @@ func TestQuotaForecastWeeklyCoverageAcrossQuarterHours(t *testing.T) {
 	}{
 		{"fixed reset with decreasing countdown", false, false, 1, 24, 6},
 		{"alternating job delay", false, true, 1, 24, 6},
-		{"ten sliding resets", true, false, (14*4 + 4*20) / (14.0 * 24), 4, 0},
+		{"ten sliding resets", true, false, 1, 24, 6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			history := make([]QuotaForecastRun, 0, 96)
@@ -71,15 +72,9 @@ func TestQuotaForecastWeeklyCoverageAcrossQuarterHours(t *testing.T) {
 			require.Equal(t, tc.hours24, r.Quality.ValidHours24)
 			require.Equal(t, tc.hours6, r.Quality.ValidHours6)
 			require.Nil(t, r.Decision.RecommendedAccounts)
-			if tc.sliding {
-				require.Nil(t, r.DemandPPPerHour.H24)
-				require.Nil(t, r.DemandPPPerHour.H6)
-				require.Contains(t, r.Decision.ReasonCodes, "NO_HISTORY")
-			} else {
-				require.NotNil(t, r.DemandPPPerHour.H24)
-				require.Zero(t, *r.DemandPPPerHour.H24)
-				require.Contains(t, r.Decision.ReasonCodes, "NO_INCREMENT")
-			}
+			require.NotNil(t, r.DemandPPPerHour.H24)
+			require.Zero(t, *r.DemandPPPerHour.H24)
+			require.Contains(t, r.Decision.ReasonCodes, "NO_INCREMENT")
 		})
 	}
 }

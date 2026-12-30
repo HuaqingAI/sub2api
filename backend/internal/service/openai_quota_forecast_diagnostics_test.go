@@ -73,7 +73,7 @@ func TestQuotaForecastDiagnosticsCompletedSlots(t *testing.T) {
 	for i, sample := range row.Samples {
 		require.Equal(t, now.Add(-time.Duration(i)*quotaForecastInterval), sample.BucketAt)
 	}
-	require.Equal(t, QuotaForecastDiagnosticStats{Samples: 105, ValidSamples: 105, ResetShifts: 80, TrendPairs: 24}, row.SevenDay.Stats)
+	require.Equal(t, QuotaForecastDiagnosticStats{Samples: 105, ValidSamples: 105, ResetShifts: 80, TrendPairs: 104}, row.SevenDay.Stats)
 	require.Contains(t, row.SevenDay.Codes, "RESET_SHIFT")
 	require.Zero(t, row.FiveHour.Stats.ValidSamples)
 	require.Contains(t, row.FiveHour.Codes, "NO_VALID_SAMPLES")

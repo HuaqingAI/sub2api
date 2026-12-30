@@ -16,11 +16,30 @@ import (
 // All unimplemented account methods panic. A forecast may only use the local pager.
 type forecastTestPager struct {
 	AccountRepository
-	page func(context.Context, OAuthRefreshPageOptions) (*OAuthRefreshCandidatePage, error)
+	page    func(context.Context, OAuthRefreshPageOptions) (*OAuthRefreshCandidatePage, error)
+	updates map[int64]map[string]any
 }
 
 func (p *forecastTestPager) ListOAuthRefreshCandidatePage(ctx context.Context, o OAuthRefreshPageOptions) (*OAuthRefreshCandidatePage, error) {
 	return p.page(ctx, o)
+}
+
+func (p *forecastTestPager) UpdateExtra(_ context.Context, id int64, updates map[string]any) error {
+	if p.updates == nil {
+		p.updates = make(map[int64]map[string]any)
+	}
+	p.updates[id] = updates
+	return nil
+}
+
+type forecastQuotaReader struct {
+	usage *OpenAIQuotaUsage
+	calls int
+}
+
+func (r *forecastQuotaReader) QueryUsage(context.Context, int64) (*OpenAIQuotaUsage, error) {
+	r.calls++
+	return r.usage, nil
 }
 
 type forecastTestLock struct {
@@ -168,6 +187,30 @@ func TestOpenAIQuotaForecastJobStopCancelsPaging(t *testing.T) {
 	}
 	job.Stop()
 	require.Empty(t, store.saved)
+}
+
+func TestOpenAIQuotaForecastJobRefreshesSnapshotsWithBoundedCadence(t *testing.T) {
+	job, _, pager := forecastJobFixture(t)
+	reader := &forecastQuotaReader{usage: &OpenAIQuotaUsage{
+		FetchedAt: 1798189200,
+		RateLimit: &OpenAIRateLimit{
+			PrimaryWindow:   &OpenAIRateLimitWindow{UsedPercent: 12, LimitWindowSeconds: 604800, ResetAfterSeconds: 600000},
+			SecondaryWindow: &OpenAIRateLimitWindow{UsedPercent: 5, LimitWindowSeconds: 18000, ResetAfterSeconds: 16000},
+		},
+	}}
+	job.SetQuotaService(reader)
+	now := time.Unix(1798189200, 0).UTC()
+	cfg := QuotaForecastSettings{PlanKey: "pro"}
+	account := Account{ID: 9, Type: AccountTypeOAuth, Platform: PlatformOpenAI, Status: StatusActive, Schedulable: true,
+		Credentials: map[string]any{"plan_type": "pro"}}
+	job.refreshQuotaSnapshots(context.Background(), cfg, []Account{account}, now)
+	require.Equal(t, 1, reader.calls)
+	require.Equal(t, 12.0, pager.updates[9]["codex_7d_used_percent"])
+	require.Equal(t, 5.0, pager.updates[9]["codex_5h_used_percent"])
+	job.refreshQuotaSnapshots(context.Background(), cfg, []Account{account}, now.Add(30*time.Minute))
+	require.Equal(t, 1, reader.calls)
+	job.refreshQuotaSnapshots(context.Background(), cfg, []Account{account}, now.Add(46*time.Minute))
+	require.Equal(t, 2, reader.calls)
 }
 
 // Keep the cleanup exercise on temporary rows only. Explicit pg_temp

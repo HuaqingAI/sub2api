@@ -13,16 +13,19 @@ import (
 
 const (
 	quotaForecastLockKey = "ops:openai_quota_forecast:v1"
-	quotaForecastTimeout = time.Minute
+	quotaForecastTimeout = 2 * time.Minute
 	quotaForecastHistory = 170 * time.Hour
 )
 
-// The only account dependency is a bounded, local, read-only page. There is
-// deliberately no gateway, token refresher or live quota client in this job.
+// Forecasting reads a bounded local account page and may fill stale snapshots
+// through the dedicated read-only quota endpoint. It never sends a synthetic
+// model request or changes account scheduling state.
 type OpenAIQuotaForecastJob struct {
 	service    *OpenAIQuotaForecastService
 	ops        *OpsService
+	accounts   AccountRepository
 	pager      OAuthRefreshCandidatePager
+	quota      quotaForecastQuotaReader
 	settings   *SettingService
 	heartbeats OpsRepository
 	locks      LeaderLockCache
@@ -30,8 +33,14 @@ type OpenAIQuotaForecastJob struct {
 	location   *time.Location
 	ctx        context.Context
 	cancel     context.CancelFunc
+	probeMu    sync.Mutex
+	probeAt    map[int64]time.Time
 	startOnce  sync.Once
 	wg         sync.WaitGroup
+}
+
+type quotaForecastQuotaReader interface {
+	QueryUsage(context.Context, int64) (*OpenAIQuotaUsage, error)
 }
 
 func NewOpenAIQuotaForecastJob(s *OpenAIQuotaForecastService, ops *OpsService, accounts AccountRepository, settings *SettingService, opsRepo OpsRepository, locks LeaderLockCache, db *sql.DB, cfg *config.Config) *OpenAIQuotaForecastJob {
@@ -46,8 +55,17 @@ func NewOpenAIQuotaForecastJob(s *OpenAIQuotaForecastService, ops *OpsService, a
 	if cfg != nil && !cfg.Ops.Enabled {
 		cancel()
 	}
-	return &OpenAIQuotaForecastJob{service: s, ops: ops, pager: pager, settings: settings,
-		heartbeats: opsRepo, locks: locks, db: db, location: loc, ctx: ctx, cancel: cancel}
+	return &OpenAIQuotaForecastJob{service: s, ops: ops, accounts: accounts, pager: pager, settings: settings,
+		heartbeats: opsRepo, locks: locks, db: db, location: loc, ctx: ctx, cancel: cancel,
+		probeAt: make(map[int64]time.Time)}
+}
+
+// SetQuotaService attaches the read-only upstream quota reader. It is kept as
+// a setter so isolated forecast tests can continue to use a local pager only.
+func (j *OpenAIQuotaForecastJob) SetQuotaService(quota quotaForecastQuotaReader) {
+	if j != nil {
+		j.quota = quota
+	}
 }
 
 func (j *OpenAIQuotaForecastJob) Start() {
@@ -99,6 +117,78 @@ func (j *OpenAIQuotaForecastJob) runOnce() {
 	if run != nil || failedStage != "" {
 		j.recordHeartbeat(started, run, failedStage)
 	}
+}
+
+const quotaForecastProbeInterval = 45 * time.Minute
+
+func (j *OpenAIQuotaForecastJob) probeDue(accountID int64, now time.Time) bool {
+	if accountID <= 0 {
+		return false
+	}
+	j.probeMu.Lock()
+	defer j.probeMu.Unlock()
+	if last, ok := j.probeAt[accountID]; ok && now.Sub(last) < quotaForecastProbeInterval {
+		return false
+	}
+	return true
+}
+
+func (j *OpenAIQuotaForecastJob) markProbed(accountID int64, now time.Time) {
+	j.probeMu.Lock()
+	j.probeAt[accountID] = now
+	j.probeMu.Unlock()
+}
+
+// refreshQuotaSnapshots fills gaps caused by low traffic. The forecast job
+// still persists only local projections; this bounded read uses the existing
+// GET /wham/usage quota endpoint and never sends a synthetic model request.
+func (j *OpenAIQuotaForecastJob) refreshQuotaSnapshots(ctx context.Context, cfg QuotaForecastSettings, accounts []Account, now time.Time) {
+	if j == nil || j.quota == nil || j.accounts == nil || len(accounts) == 0 {
+		return
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 6)
+	for i := range accounts {
+		a := &accounts[i]
+		if a.ID <= 0 || !a.IsOpenAIOAuth() || a.IsShadow() || !a.IsActive() || !a.Schedulable ||
+			a.QuotaDimensionOrDefault() != QuotaDimensionGlobal ||
+			NormalizeQuotaForecastPlan(a.GetCredential("plan_type")) != cfg.PlanKey || !j.probeDue(a.ID, now) {
+			continue
+		}
+		wg.Add(1)
+		go func(account *Account) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-sem }()
+			usage, err := j.quota.QueryUsage(WithScopedAdminAccountOperation(ctx, "accounts.usage.read"), account.ID)
+			if err != nil || usage == nil {
+				return
+			}
+			observed := now
+			if usage.FetchedAt > 0 {
+				observed = time.Unix(usage.FetchedAt, 0).UTC()
+			}
+			updates := buildOpenAIAutoResetUsageUpdates(usage, observed)
+			if len(updates) == 0 {
+				return
+			}
+			if err := j.accounts.UpdateExtra(ctx, account.ID, updates); err != nil {
+				return
+			}
+			j.markProbed(account.ID, now)
+			if account.Extra == nil {
+				account.Extra = make(map[string]any, len(updates))
+			}
+			for key, value := range updates {
+				account.Extra[key] = value
+			}
+		}(a)
+	}
+	wg.Wait()
 }
 
 // (nil,"") means disabled, another owner, or an already completed slot.
@@ -160,6 +250,7 @@ func (j *OpenAIQuotaForecastJob) compute(ctx context.Context) (*QuotaForecastRun
 		}
 		collector := NewQuotaForecastCollector(*cfg, j.settings.GetAccountSchedulingThresholds(ctx), j.settings.GetOpenAIQuotaAutoPauseSettings(ctx), now, prev)
 		options := OAuthRefreshPageOptions{Platforms: []string{PlatformOpenAI}, Limit: 100}
+		var pageAccounts []Account
 		for {
 			if ctx.Err() != nil {
 				return nil, "timeout"
@@ -168,7 +259,7 @@ func (j *OpenAIQuotaForecastJob) compute(ctx context.Context) (*QuotaForecastRun
 			if err != nil || page == nil {
 				return nil, "account_page"
 			}
-			collector.Add(page.Accounts)
+			pageAccounts = append(pageAccounts, page.Accounts...)
 			if !page.HasMore {
 				break
 			}
@@ -177,6 +268,8 @@ func (j *OpenAIQuotaForecastJob) compute(ctx context.Context) (*QuotaForecastRun
 			}
 			options.AfterID = page.NextAfterID
 		}
+		j.refreshQuotaSnapshots(ctx, *cfg, pageAccounts, now)
+		collector.Add(pageAccounts)
 		observations = collector.Observations()
 		unknownPlanCount = collector.UnknownPlanCount()
 	}

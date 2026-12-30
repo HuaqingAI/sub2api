@@ -225,6 +225,40 @@ func TestQuotaForecastBreaksAtResetsAndGaps(t *testing.T) {
 	require.Equal(t, 6.0, rate)
 }
 
+func TestQuotaForecastResetBoundaryResumesStableSegment(t *testing.T) {
+	start := time.Now().UTC().Truncate(time.Hour)
+	left := start.Add(-time.Hour)
+	reset := start.Add(24 * time.Hour)
+	window := func(at time.Time, used float64, resetAt time.Time) QuotaForecastWindow {
+		return QuotaForecastWindow{ObservedAt: &at, UsedPP: &used, LimitPP: 100, ResetAt: &resetAt}
+	}
+
+	first := window(start, 10, reset)
+	track := &forecastTrack{weekSince: start, shortSince: start, week: first}
+	hist := &forecastHistory{}
+	account := &forecastAccountHistory{}
+
+	// A reset shift and balance decrease only terminate the old segment.
+	boundary := window(start.Add(time.Hour), 5, reset.Add(time.Hour))
+	hist.measure(track, account, QuotaForecastObservation{SevenDay: boundary}, left)
+	require.Equal(t, boundary.ObservedAt, &track.weekSince)
+	require.Zero(t, hist.hours[1].covered)
+
+	// The first stable pair after the boundary is valid evidence again.
+	stable := window(start.Add(2*time.Hour), 6, reset.Add(time.Hour))
+	hist.measure(track, account, QuotaForecastObservation{SevenDay: stable}, left)
+	require.Equal(t, 1.0, hist.hours[2].covered)
+
+	// A decrease without a reset shift is also a boundary, but does not
+	// disable later stable observations or make the decrease a negative rate.
+	decrease := window(start.Add(3*time.Hour), 4, reset.Add(time.Hour))
+	hist.measure(track, account, QuotaForecastObservation{SevenDay: decrease}, left)
+	require.Zero(t, hist.hours[3].covered)
+	stableAgain := window(start.Add(4*time.Hour), 5, reset.Add(time.Hour))
+	hist.measure(track, account, QuotaForecastObservation{SevenDay: stableAgain}, left)
+	require.Equal(t, 1.0, hist.hours[4].covered)
+}
+
 func TestQuotaForecastDailyPatternPreservesPhaseTotals(t *testing.T) {
 	now, _ := quotaForecastExample()
 	hist := &forecastHistory{}

@@ -72,8 +72,36 @@ func (o QuotaForecastObservation) receiving() bool {
 type forecastTrack struct {
 	slot        int
 	plan        string
-	since       time.Time
+	weekSince   time.Time
+	shortSince  time.Time
 	week, short QuotaForecastWindow
+}
+
+// A reset boundary or a decrease in the reported used balance gives no
+// evidence for the interval that crosses it. The next reading becomes the
+// anchor for a new segment; later stable readings can still contribute.
+func forecastResetBoundary(a, b QuotaForecastWindow) bool {
+	if !a.valid() || !b.valid() {
+		return false
+	}
+	if *b.UsedPP < *a.UsedPP || !b.ObservedAt.Before(*a.ResetAt) {
+		return true
+	}
+	shift := b.ResetAt.Sub(*a.ResetAt)
+	if shift.Abs() <= 5*time.Minute {
+		return false
+	}
+	// A rolling window can keep the countdown nearly constant while its
+	// absolute reset advances with the observation clock. Treat that smooth
+	// drift as the same window; large or inconsistent jumps remain boundaries.
+	if shift > 0 && a.ResetAfterSeconds != nil && b.ResetAfterSeconds != nil {
+		elapsed := b.ObservedAt.Sub(*a.ObservedAt)
+		countdownDrift := float64(*b.ResetAfterSeconds - *a.ResetAfterSeconds)
+		if elapsed > 0 && math.Abs(countdownDrift) <= 5*60 && math.Abs(shift.Seconds()-elapsed.Seconds()) <= 5*60 {
+			return false
+		}
+	}
+	return true
 }
 
 func forecastDelta(a, b QuotaForecastWindow) (float64, bool) {
@@ -82,14 +110,18 @@ func forecastDelta(a, b QuotaForecastWindow) (float64, bool) {
 	}
 	elapsed := b.ObservedAt.Sub(*a.ObservedAt)
 	diff := *b.UsedPP - *a.UsedPP
-	if elapsed <= 0 || elapsed > 2*time.Hour || diff < 0 || b.ResetAt.Sub(*a.ResetAt).Abs() > 5*time.Minute || !b.ObservedAt.Before(*a.ResetAt) {
+	if elapsed <= 0 || elapsed > 2*time.Hour || forecastResetBoundary(a, b) {
 		return 0, false
 	}
 	return diff / elapsed.Hours(), true
 }
 
 func (hist *forecastHistory) measure(t *forecastTrack, h *forecastAccountHistory, o QuotaForecastObservation, left time.Time) {
-	if rate, ok := forecastDelta(t.week, o.SevenDay); ok && !t.week.ObservedAt.Before(t.since) {
+	if forecastResetBoundary(t.week, o.SevenDay) {
+		// Do not let a reset/decrease invalidate the next segment. The current
+		// reading is only an anchor; it is not itself a consumption delta.
+		t.weekSince = *o.SevenDay.ObservedAt
+	} else if rate, ok := forecastDelta(t.week, o.SevenDay); ok && !t.week.ObservedAt.Before(t.weekSince) {
 		forecastSplit(*t.week.ObservedAt, *o.SevenDay.ObservedAt, left, func(i int, d float64) {
 			hist.hours[i].covered += d
 			hist.hours[i].amount += rate * d
@@ -105,7 +137,9 @@ func (hist *forecastHistory) measure(t *forecastTrack, h *forecastAccountHistory
 			h.shortAmount = 0
 			h.shortReset = *b.ResetAt
 		}
-		if rate, ok := forecastDelta(t.short, b); ok && !t.short.ObservedAt.Before(t.since) {
+		if forecastResetBoundary(t.short, b) {
+			t.shortSince = *b.ObservedAt
+		} else if rate, ok := forecastDelta(t.short, b); ok && !t.short.ObservedAt.Before(t.shortSince) {
 			start := forecastLater(*t.short.ObservedAt, left.Add(166*time.Hour))
 			if b.ObservedAt.After(start) {
 				d := b.ObservedAt.Sub(start).Hours()
@@ -208,7 +242,7 @@ func forecastBuildHistory(settings QuotaForecastSettings, now time.Time, history
 			}
 			t := tracks[id]
 			if t == nil || !adjacency || t.slot != i-1 || t.plan != o.PlanKey {
-				t = &forecastTrack{since: r.AsOf, plan: o.PlanKey}
+				t = &forecastTrack{weekSince: r.AsOf, shortSince: r.AsOf, plan: o.PlanKey}
 				tracks[id] = t
 				h.shortCovered, h.shortAmount = 0, 0
 			}

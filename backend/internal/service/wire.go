@@ -807,6 +807,7 @@ func ProvideOpenAIQuotaForecastJob(
 	forecast *OpenAIQuotaForecastService,
 	ops *OpsService,
 	accounts AccountRepository,
+	quota *OpenAIQuotaService,
 	settings *SettingService,
 	opsRepo OpsRepository,
 	lockCache LeaderLockCache,
@@ -814,6 +815,7 @@ func ProvideOpenAIQuotaForecastJob(
 	cfg *config.Config,
 ) *OpenAIQuotaForecastJob {
 	job := NewOpenAIQuotaForecastJob(forecast, ops, accounts, settings, opsRepo, lockCache, db, cfg)
+	job.SetQuotaService(quota)
 	job.Start()
 	return job
 }

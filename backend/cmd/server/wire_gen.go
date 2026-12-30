@@ -352,7 +352,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	opsAlertEvaluatorService := service.ProvideOpsAlertEvaluatorService(opsService, opsRepository, emailService, redisClient, configConfig, proxyRepository)
 	opsCleanupService := service.ProvideOpsCleanupService(opsRepository, db, redisClient, configConfig, channelMonitorService, settingRepository, opsService)
 	opsScheduledReportService := service.ProvideOpsScheduledReportService(opsService, userService, emailService, redisClient, configConfig)
-	openAIQuotaForecastJob := service.ProvideOpenAIQuotaForecastJob(openAIQuotaForecastService, opsService, accountRepository, settingService, opsRepository, leaderLockCache, db, configConfig)
+	openAIQuotaForecastJob := service.ProvideOpenAIQuotaForecastJob(openAIQuotaForecastService, opsService, accountRepository, openAIQuotaService, settingService, opsRepository, leaderLockCache, db, configConfig)
 	opsIngressRejectAggregator := service.ProvideOpsIngressRejectAggregator(opsRepository, opsService)
 	accountExpiryService := service.ProvideAccountExpiryService(accountRepository)
 	cnProviderBalanceCheckService := service.ProvideCNProviderBalanceCheckService(accountRepository, cnProviderBalanceService, cnProviderQuotaService, configConfig)
