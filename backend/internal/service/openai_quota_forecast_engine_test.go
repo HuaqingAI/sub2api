@@ -160,7 +160,7 @@ func TestQuotaForecastUnknownAndTemporaryBlocks(t *testing.T) {
 	require.Nil(t, r.Buffered.FirstGapAt)
 }
 
-func TestQuotaForecastShortPressureIsIndependent(t *testing.T) {
+func TestQuotaForecastWeeklyOnlyIgnoresShortPressure(t *testing.T) {
 	now, cfg := quotaForecastExample()
 	history, obs := forecastFixture(now, 1, 24, .15)
 	setShort := func(o *QuotaForecastObservation) {
@@ -172,10 +172,10 @@ func TestQuotaForecastShortPressureIsIndependent(t *testing.T) {
 	}
 	setShort(&obs[0])
 	r := BuildQuotaForecast(cfg, now, history, obs, nil)
-	require.True(t, r.ShortRisk)
+	require.False(t, r.ShortRisk)
 	require.Zero(t, *r.Decision.RecommendedAccounts)
 	require.Nil(t, r.Buffered.FirstGapAt)
-	require.Equal(t, now.Add(15*time.Minute), *r.Accounts[0].ShortLimitAt)
+	require.Nil(t, r.Accounts[0].ShortLimitAt)
 }
 
 func TestQuotaForecastResetAndExpiryBoundaries(t *testing.T) {

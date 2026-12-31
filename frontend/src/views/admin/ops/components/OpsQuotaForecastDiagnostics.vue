@@ -15,8 +15,8 @@ const data = shallowRef<QuotaForecastDiagnostics | null>(null)
 const loading = ref(false)
 const failed = ref(false)
 const timezone = getBrowserTimeZone()
-const windows = ['seven_day', 'five_hour'] as const
-const windowLabel = { seven_day: '7d', five_hour: '5h' }
+const windows = ['seven_day'] as const
+const windowLabel = { seven_day: '7d' }
 const prefix = 'admin.ops.forecast.diagnostics.'
 let request: AbortController | undefined
 

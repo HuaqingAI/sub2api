@@ -129,7 +129,7 @@ func TestQuotaForecastUnavailableShortWindowPreservesWeeklyDecision(t *testing.T
 	require.Zero(t, control.Quality.ShortUnknownCount)
 	require.Equal(t, "buy", control.Decision.Action)
 	r := report(true)
-	require.Equal(t, 2, r.Quality.ShortUnknownCount)
+	require.Zero(t, r.Quality.ShortUnknownCount)
 	require.Zero(t, r.Quality.UnknownCount)
 	require.False(t, r.ShortRisk)
 	require.Equal(t, 24, r.Quality.ValidHours24)

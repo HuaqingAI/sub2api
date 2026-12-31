@@ -131,29 +131,9 @@ func (hist *forecastHistory) measure(t *forecastTrack, h *forecastAccountHistory
 			}
 		})
 	}
-	if b := o.FiveHour; b.valid() {
-		if h.shortReset.Sub(*b.ResetAt).Abs() > 5*time.Minute {
-			h.shortCovered = 0
-			h.shortAmount = 0
-			h.shortReset = *b.ResetAt
-		}
-		if forecastResetBoundary(t.short, b) {
-			t.shortSince = *b.ObservedAt
-		} else if rate, ok := forecastDelta(t.short, b); ok && !t.short.ObservedAt.Before(t.shortSince) {
-			start := forecastLater(*t.short.ObservedAt, left.Add(166*time.Hour))
-			if b.ObservedAt.After(start) {
-				d := b.ObservedAt.Sub(start).Hours()
-				h.shortCovered += d
-				h.shortAmount += rate * d
-			}
-		}
-	}
 	// A missing intermediate read provides no evidence of a reset or of zero consumption.
 	if o.SevenDay.valid() && (t.week.ObservedAt == nil || o.SevenDay.ObservedAt.After(*t.week.ObservedAt)) {
 		t.week = o.SevenDay
-	}
-	if o.FiveHour.valid() && (t.short.ObservedAt == nil || o.FiveHour.ObservedAt.After(*t.short.ObservedAt)) {
-		t.short = o.FiveHour
 	}
 }
 
@@ -414,12 +394,6 @@ func forecastAccountRow(o QuotaForecastObservation, h *forecastAccountHistory, n
 			}
 		}
 	}
-	if f := o.FiveHour; o.Status == "active" && f.valid() && h != nil && h.shortCovered >= 1-forecastEpsilon && h.shortAmount > 0 && h.shortReset.Sub(*f.ResetAt).Abs() <= 5*time.Minute {
-		hours := f.remaining() * h.shortCovered / h.shortAmount
-		if hours < f.ResetAt.Sub(now).Hours() && hours <= 5 {
-			row.ShortLimitAt = forecastUTC(now.Add(time.Duration(math.Round(hours * float64(time.Hour)))))
-		}
-	}
 	return row
 }
 
@@ -447,10 +421,6 @@ func forecastBalances(accounts []QuotaForecastAccount, fullUnknown bool) []forec
 		if a.ResumeAt != nil {
 			b.resume = *a.ResumeAt
 		}
-		if a.ShortLimitAt != nil {
-			b.shortStart = *a.ShortLimitAt
-			b.shortEnd = *a.FiveHour.ResetAt
-		}
 		balances = append(balances, b)
 	}
 	return balances
@@ -474,7 +444,7 @@ func forecastGap(gaps []QuotaForecastGap, g QuotaForecastGap) []QuotaForecastGap
 }
 
 // In the weekly counterfactual ("base"/"buffered"), temporary interruptions
-// are lifted. The two stress tests add known blocks, then inferred 5h limits.
+// are lifted. The stress test adds known account blocks.
 func forecastSimulate(input []forecastBalance, demand [forecastHours]float64, now, arrival time.Time, scenario string, earliest bool) forecastSimulation {
 	var sim forecastSimulation
 	balances := slices.Clone(input)
@@ -492,12 +462,8 @@ func forecastSimulate(input []forecastBalance, demand [forecastHours]float64, no
 	for _, b := range balances {
 		addEvent(b.reset)
 		addEvent(b.expiry)
-		if scenario == "blocked" || scenario == "short" {
+		if scenario == "blocked" {
 			addEvent(b.resume)
-		}
-		if scenario == "short" {
-			addEvent(b.shortStart)
-			addEvent(b.shortEnd)
 		}
 	}
 	sort.Slice(ends, func(i, j int) bool { return ends[i].Before(ends[j]) })
@@ -526,8 +492,7 @@ func forecastSimulate(input []forecastBalance, demand [forecastHours]float64, no
 			if b.remaining <= 0 {
 				continue
 			}
-			if (scenario == "blocked" || scenario == "short") && b.resume.After(start) ||
-				scenario == "short" && !start.Before(b.shortStart) && start.Before(b.shortEnd) {
+			if scenario == "blocked" && b.resume.After(start) {
 				pending += b.remaining
 				continue
 			}
@@ -563,8 +528,6 @@ func forecastSimulate(input []forecastBalance, demand [forecastHours]float64, no
 			at := start.Add(time.Duration(math.Round(float64(end.Sub(start)) * available / need)))
 			reason := "GAP_BEFORE_RESET"
 			switch scenario {
-			case "short":
-				reason = "SHORT_RISK"
 			case "blocked":
 				reason = "BLOCKED_RISK"
 			}
@@ -719,9 +682,6 @@ func forecastScope(r *QuotaForecastReport, hist *forecastHistory, obs []QuotaFor
 		if o.Status == "active" {
 			active++
 		}
-		if !o.FiveHour.valid() || h == nil || h.shortCovered < 1-forecastEpsilon {
-			quality.ShortUnknownCount++
-		}
 		if a.RemainingPP == nil {
 			quality.UnknownCount++
 			if o.Status == "active" {
@@ -772,7 +732,6 @@ func forecastScope(r *QuotaForecastReport, hist *forecastHistory, obs []QuotaFor
 		trusted = false
 		forecastAddReason(r, "MEMBERSHIP_CHANGED")
 	}
-	forecastAddReason(r, "SHARED_TIMESTAMP")
 	return trusted
 }
 
@@ -792,10 +751,9 @@ func forecastTimeline(r *QuotaForecastReport, base, safe, blocked *forecastSimul
 }
 
 func forecastStress(r *QuotaForecastReport, balances []forecastBalance, safe *forecastSimulation, buffered [forecastHours]float64, arrival time.Time) *forecastSimulation {
-	hasBlock, hasShort := false, false
+	hasBlock := false
 	for _, b := range balances {
 		hasBlock = hasBlock || !b.resume.IsZero()
-		hasShort = hasShort || !b.shortStart.IsZero()
 	}
 	blocked := safe
 	if hasBlock {
@@ -804,17 +762,6 @@ func forecastStress(r *QuotaForecastReport, balances []forecastBalance, safe *fo
 		if extra := forecastExtraGaps(b.gaps, safe.gaps, r.AsOf, buffered); len(extra) > 0 {
 			r.BlockedRisk = true
 			forecastAddReason(r, "BLOCKED_RISK")
-			r.Gaps = append(r.Gaps, extra...)
-		}
-	}
-	if hasShort {
-		for i := 5; i < forecastHours; i++ {
-			buffered[i] = 0
-		}
-		short := forecastSimulate(balances, buffered, r.AsOf, arrival, "short", false)
-		if extra := forecastExtraGaps(short.gaps, blocked.gaps, r.AsOf, buffered); len(extra) > 0 {
-			r.ShortRisk = true
-			forecastAddReason(r, "SHORT_RISK")
 			r.Gaps = append(r.Gaps, extra...)
 		}
 	}

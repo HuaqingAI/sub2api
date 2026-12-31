@@ -13,7 +13,7 @@ const { t } = useI18n()
 const horizon = ref(48)
 const ranges = [48, 168]
 const rateKeys = ['h6', 'h24', 'h72', 'h168'] as const
-const windows = ['seven_day', 'five_hour'] as const
+const windows = ['seven_day'] as const
 const scenarios = ['base', 'buffered'] as const
 const hours = computed(() => props.report.timeline?.slice(0, horizon.value) ?? [])
 const gaps = computed(() => {
@@ -25,10 +25,10 @@ const number = (value?: number | null) => value == null ? '—' : value.toFixed(
 
 function priority(a: QuotaForecastAccount): number {
   if (a.seven_day.issue || a.remaining_pp == null || ['unknown_block', 'identity_conflict', 'duplicate'].includes(a.status)) return 0
-  if (a.outlook === 'early_limit' || a.short_limit_at) return 1
+  if (a.outlook === 'early_limit') return 1
   return a.outlook === 'expiry_first' ? 2 : 3
 }
-const deadline = (a: QuotaForecastAccount) => Math.min(...[a.end_at, a.estimated_limit_at, a.short_limit_at].map(d => d ? Date.parse(d) : Infinity))
+const deadline = (a: QuotaForecastAccount) => Math.min(...[a.end_at, a.estimated_limit_at].map(d => d ? Date.parse(d) : Infinity))
 const accounts = computed(() => [...(props.report.accounts ?? [])].sort((a, b) =>
   priority(a) - priority(b) || deadline(a) - deadline(b) || a.account_id - b.account_id))
 
@@ -129,14 +129,11 @@ const options = computed<ChartOptions<'line'>>(() => ({
       <h4 class="font-semibold">{{ t('admin.ops.forecast.pool', { shared: report.scope.shared_count, stale: report.quality.stale_count }) }}</h4>
       <RouterLink to="/admin/accounts" class="font-medium text-primary-600 dark:text-primary-400">{{ t('admin.ops.forecast.verify') }} →</RouterLink>
     </div>
-    <p v-if="report.quality.short_unknown_count > 0" class="text-gray-500 dark:text-gray-400">
-      {{ t('admin.ops.forecast.shortUnknown', { unknown: report.quality.short_unknown_count }) }}
-    </p>
     <div v-if="accounts.length" class="max-h-96 overflow-auto rounded-xl border border-gray-100 dark:border-dark-700">
       <table class="min-w-full whitespace-nowrap text-left tabular-nums">
         <thead class="sticky top-0 bg-gray-50 text-gray-600 dark:bg-dark-900 dark:text-gray-300">
           <tr>
-            <th v-for="key in ['account', 'status', 'week', 'short', 'budget', 'limitAt', 'restore', 'observations']" :key="key" class="p-3 font-medium">
+            <th v-for="key in ['account', 'status', 'week', 'budget', 'limitAt', 'restore', 'observations']" :key="key" class="p-3 font-medium">
               {{ t('admin.ops.forecast.' + key) }}
             </th>
           </tr>
@@ -162,11 +159,10 @@ const options = computed<ChartOptions<'line'>>(() => ({
               </template>
             </td>
             <td class="p-3">{{ number(account.remaining_pp) }} / {{ number(account.daily_budget_pp) }}</td>
-            <td class="p-3">{{ time(account.estimated_limit_at) }}<p class="mt-1">{{ time(account.short_limit_at) }}</p></td>
+            <td class="p-3">{{ time(account.estimated_limit_at) }}</td>
             <td class="p-3">{{ time(account.resume_at) }}<p class="mt-1">{{ time(account.end_at) }}</p></td>
             <td class="p-3">
               {{ time(account.seven_day.observed_at) }}
-              <p class="mt-1">{{ account.five_hour.issue === 'not_provided' ? '—' : time(account.five_hour.observed_at) }}</p>
             </td>
           </tr>
         </tbody>

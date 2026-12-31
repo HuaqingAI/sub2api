@@ -101,7 +101,7 @@ const groupName = computed(() => report.value?.scope.group_id
 const title = computed(() => {
   const decision = report.value?.decision
   if (!decision || state.value !== 'ready') return t('admin.ops.forecast.state.' + state.value)
-  if (decision.action === 'none' && (report.value?.short_risk || report.value?.blocked_risk || report.value?.supply.no_supply)) {
+  if (decision.action === 'none' && (report.value?.blocked_risk || report.value?.supply.no_supply)) {
     return t('admin.ops.forecast.shortWarning')
   }
   return t('admin.ops.forecast.action.' + decision.action)
@@ -109,7 +109,7 @@ const title = computed(() => {
 const tone = computed(() => {
   const r = report.value
   if (state.value === 'stale') return 'text-amber-700 dark:text-amber-300'
-  if (r?.supply.no_supply || r?.short_risk || r?.blocked_risk || r?.decision.action === 'urgent') return 'text-red-600 dark:text-red-400'
+  if (r?.supply.no_supply || r?.blocked_risk || r?.decision.action === 'urgent') return 'text-red-600 dark:text-red-400'
   if (state.value !== 'ready') return 'text-gray-600 dark:text-gray-300'
   return r?.decision.action === 'none' ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300'
 })
